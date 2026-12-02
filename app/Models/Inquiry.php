@@ -1,0 +1,221 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class Inquiry extends Model
+{
+    use HasFactory;
+
+    protected $table = 'inquiries';
+
+    protected $fillable = [
+        'full_name',
+        'email',
+        'contact_number',
+        'affiliation',
+        'inquiry_type',
+        'preferred_date',
+        'subject',
+        'message',
+        'status',
+        'admin_notes',
+        'director_comments',
+        'reviewed_by',
+        'approved_by',
+        'reviewed_at',
+        'approved_at',
+        'responded_at',
+        'ip_address',
+    ];
+
+    protected $appends = [
+        'response_turnaround',
+        'time_since_moved',
+        'visit_countdown',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'preferred_date' => 'date',
+            'reviewed_at'    => 'datetime',
+            'approved_at'    => 'datetime',
+            'responded_at'   => 'datetime',
+        ];
+    }
+
+    /**
+     * How many days before staff actioned in the approval/response of the booking.
+     * Calculated strictly by days (if actioned right away/same day, renders 0 days).
+     */
+    public function getResponseTurnaroundAttribute(): array
+    {
+        $createdDate = ($this->created_at ?? now())->copy()->startOfDay();
+        $actionTimestamp = $this->approved_at ?? $this->responded_at ?? $this->reviewed_at;
+
+        if (!$actionTimestamp && !in_array($this->status, ['pending']) && $this->updated_at && $this->created_at && $this->updated_at->gt($this->created_at)) {
+            $actionTimestamp = $this->updated_at;
+        }
+
+        if ($actionTimestamp) {
+            $actionDate = $actionTimestamp->copy()->startOfDay();
+            $days = (int) $createdDate->diffInDays($actionDate);
+            $daysText = $days === 1 ? '1 day' : "{$days} days";
+
+            return [
+                'responded' => true,
+                'days'      => $days,
+                'short'     => "Last actioned: {$daysText}",
+                'label'     => "Staff actioned approval in {$daysText}",
+                'badge'     => 'bg-emerald-50 text-emerald-800 border-emerald-300',
+            ];
+        }
+
+        // Still pending response
+        $today = now()->startOfDay();
+        $days = (int) $createdDate->diffInDays($today);
+        $daysText = $days === 1 ? '1 day' : "{$days} days";
+
+        return [
+            'responded' => false,
+            'days'      => $days,
+            'short'     => "Pending: {$daysText}",
+            'label'     => "Awaiting staff action ({$daysText})",
+            'badge'     => $days >= 2 ? 'bg-red-50 text-red-800 border-red-300 font-semibold' : ($days === 1 ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-blue-50 text-blue-800 border-blue-200'),
+        ];
+    }
+
+    /**
+     * How many days since the inquiry was moved or responded.
+     * Calculated strictly by days (0 days if moved today).
+     */
+    public function getTimeSinceMovedAttribute(): array
+    {
+        $lastAction = $this->responded_at ?? $this->approved_at ?? $this->reviewed_at ?? $this->updated_at;
+
+        if (!$this->responded_at && !$this->approved_at && !$this->reviewed_at && $this->updated_at && $this->created_at && $this->updated_at->equalTo($this->created_at)) {
+            return [
+                'has_moved' => false,
+                'days'      => 0,
+                'label'     => 'Unmoved (Pending action)',
+                'short'     => 'Unmoved',
+            ];
+        }
+
+        $ref = ($lastAction ?? now())->copy()->startOfDay();
+        $days = (int) $ref->diffInDays(now()->startOfDay());
+        $daysText = $days === 1 ? '1 day' : "{$days} days";
+
+        if ($days === 0) {
+            $label = "Moved today (0 days ago)";
+            $short = "Moved today (0d)";
+        } else {
+            $label = "Moved {$daysText} ago";
+            $short = "Moved {$days}d ago";
+        }
+
+        return [
+            'has_moved' => true,
+            'days'      => $days,
+            'label'     => $label,
+            'short'     => $short,
+        ];
+    }
+
+    /**
+     * Countdown monitoring for the requested visit/consultation date.
+     */
+    public function getVisitCountdownAttribute(): ?array
+    {
+        if (!$this->preferred_date) {
+            return null;
+        }
+
+        $today = now()->startOfDay();
+        $target = $this->preferred_date->copy()->startOfDay();
+        $days = (int) $today->diffInDays($target, false);
+
+        if ($days > 1) {
+            return [
+                'days'       => $days,
+                'status'     => 'upcoming',
+                'label'      => "In {$days} days",
+                'subtext'    => "{$days} days left until requested visit",
+                'badge'      => 'bg-emerald-100 text-emerald-800 border-emerald-300',
+                'dot'        => 'bg-emerald-500',
+            ];
+        }
+
+        if ($days === 1) {
+            return [
+                'days'       => 1,
+                'status'     => 'tomorrow',
+                'label'      => 'Tomorrow (1 day left)',
+                'subtext'    => 'Visit is scheduled for tomorrow',
+                'badge'      => 'bg-amber-100 text-amber-900 border-amber-300 font-semibold',
+                'dot'        => 'bg-amber-500',
+            ];
+        }
+
+        if ($days === 0) {
+            return [
+                'days'       => 0,
+                'status'     => 'today',
+                'label'      => 'Today! (Visit Day)',
+                'subtext'    => 'Requested visit is today',
+                'badge'      => 'bg-rose-100 text-rose-800 border-rose-400 font-bold',
+                'dot'        => 'bg-rose-600 animate-pulse',
+            ];
+        }
+
+        $passed = abs($days);
+        if ($passed === 1) {
+            return [
+                'days'       => $days,
+                'status'     => 'past',
+                'label'      => 'Yesterday',
+                'subtext'    => 'Visit date was yesterday',
+                'badge'      => 'bg-gray-100 text-gray-700 border-gray-300',
+                'dot'        => 'bg-gray-400',
+            ];
+        }
+
+        return [
+            'days'       => $days,
+            'status'     => 'past',
+            'label'      => "Passed ({$passed} days ago)",
+            'subtext'    => "Visit date was {$passed} days ago",
+            'badge'      => 'bg-gray-100 text-gray-600 border-gray-300',
+            'dot'        => 'bg-gray-400',
+        ];
+    }
+
+    public function reviewer()
+    {
+        return $this->belongsTo(Admin::class, 'reviewed_by');
+    }
+
+    public function approver()
+    {
+        return $this->belongsTo(Admin::class, 'approved_by');
+    }
+
+    public function scopePending($query)
+    {
+        return $query->where('status', 'pending');
+    }
+
+    public function scopeFilterByStatus($query, $status)
+    {
+        if ($status && in_array($status, ['pending', 'approved', 'declined', 'rejected', 'in_review', 'reviewed', 'resolved', 'archived'])) {
+            if (in_array($status, ['declined', 'rejected'])) {
+                return $query->whereIn('status', ['declined', 'rejected']);
+            }
+            return $query->where('status', $status);
+        }
+        return $query;
+    }
+}
