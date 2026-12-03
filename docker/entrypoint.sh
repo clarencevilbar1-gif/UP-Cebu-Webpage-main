@@ -76,6 +76,18 @@ if [ ! -e public/storage ]; then
     php artisan storage:link || true
 fi
 
+# Make sure the writable directories exist and belong to the PHP-FPM user (www-data).
+# This script runs as root, so without the chown, Laravel cannot write compiled
+# views, cache or logs and throws "tempnam(): file created in the system's temporary directory".
+mkdir -p storage/framework/views storage/framework/cache/data storage/framework/sessions storage/logs bootstrap/cache
+chown -R www-data:www-data storage bootstrap/cache 2>/dev/null || true
 chmod -R 775 storage bootstrap/cache 2>/dev/null || true
+
+# Windows bind mounts can ignore chown. If www-data still cannot write, open the
+# permissions up (local development only).
+if ! su -s /bin/sh www-data -c 'test -w storage/framework/views' 2>/dev/null; then
+    echo "[entrypoint] chown did not stick; falling back to chmod 777 on storage..."
+    chmod -R 777 storage bootstrap/cache 2>/dev/null || true
+fi
 
 exec "$@"
