@@ -26,7 +26,7 @@ class InquiryController extends Controller
         $allowedStatuses = ['pending', 'approved', 'declined', 'rejected', 'in_review', 'reviewed', 'resolved', 'archived'];
 
         $inquiriesList = Inquiry::query()
-            ->with(['reviewer', 'approver'])
+            ->with(['reviewer', 'approver', 'notesAuthor'])
             ->when($status !== 'all' && in_array($status, $allowedStatuses), function ($query) use ($status) {
                 if (in_array($status, ['declined', 'rejected'])) {
                     $query->whereIn('status', ['declined', 'rejected']);
@@ -49,7 +49,7 @@ class InquiryController extends Controller
 
         $selectedInquiry = null;
         if ($request->has('id')) {
-            $selectedInquiry = Inquiry::with(['reviewer', 'approver'])->find($request->query('id'));
+            $selectedInquiry = Inquiry::with(['reviewer', 'approver', 'notesAuthor'])->find($request->query('id'));
         }
 
         return view('admin.inquiries.index', compact('inquiriesList', 'status', 'search', 'selectedInquiry'));
@@ -57,22 +57,16 @@ class InquiryController extends Controller
 
     public function show(Inquiry $inquiry): JsonResponse
     {
-        $inquiry->load(['reviewer', 'approver']);
+        $inquiry->load(['reviewer', 'approver', 'notesAuthor']);
         return response()->json($inquiry);
     }
 
     public function update(Request $request, Inquiry $inquiry): RedirectResponse
     {
+        // Details submitted by the client (name, email, contact, organization, type,
+        // visit date, subject, message) are read-only and are never accepted here.
         $validated = $request->validate([
-            'full_name'         => 'sometimes|required|string|max:100',
-            'email'             => 'sometimes|required|email|max:100',
-            'contact_number'    => 'nullable|string|max:30',
-            'affiliation'       => 'nullable|string|max:100',
-            'inquiry_type'      => 'nullable|string|max:100',
-            'preferred_date'    => 'nullable|date',
-            'subject'           => 'sometimes|required|string|max:200',
-            'message'           => 'sometimes|required|string|max:10000',
-            'status'            => 'required|string|in:pending,approved,declined,rejected,in_review,reviewed,resolved,archived',
+            'status'            => 'nullable|string|in:pending,approved,declined,rejected,in_review,reviewed,resolved,archived',
             'admin_notes'       => 'nullable|string|max:5000',
             'director_comments' => 'nullable|string|max:5000',
         ]);
@@ -80,8 +74,20 @@ class InquiryController extends Controller
         $currentUser = Auth::guard('admin')->user();
         $oldStatus = $inquiry->status;
 
+        // Only the Admin may change the inquiry status. Everyone else keeps the current status.
+        $canChangeStatus = $currentUser && $currentUser->isAdminRole();
+        if (!$canChangeStatus || empty($validated['status'])) {
+            unset($validated['status']);
+        }
+        $newStatus = $validated['status'] ?? $oldStatus;
+
+        // Only the Director may write review comments. Ignore them from any other role.
+        if (!$currentUser || !$currentUser->isDirector()) {
+            unset($validated['director_comments']);
+        }
+
         // If Director submits review comments
-        if ($request->filled('director_comments') && $currentUser && $currentUser->canReview()) {
+        if ($request->filled('director_comments') && $currentUser && $currentUser->isDirector()) {
             $newFeedback = trim($request->input('director_comments', ''));
             $validated['director_comments'] = $newFeedback ?: null;
             $validated['reviewed_by']       = $currentUser->id;
@@ -112,8 +118,31 @@ class InquiryController extends Controller
             }
         }
 
-        // If staff or admin updates internal notes
-        $newNotes = trim($request->input('admin_notes', ''));
+        // Only Staff may write internal notes. Ignore them from any other role.
+        $canWriteNotes = $currentUser && $currentUser->isStaff();
+        if (!$canWriteNotes) {
+            unset($validated['admin_notes']);
+        }
+
+        $newNotes = $canWriteNotes ? trim($request->input('admin_notes', '')) : '';
+
+        // Record who wrote the note and when (shown as the "posted by" label)
+        if ($canWriteNotes && array_key_exists('admin_notes', $validated)) {
+            if ($newNotes === '') {
+                $validated['admin_notes'] = null;
+                $validated['notes_by']    = null;
+                $validated['notes_at']    = null;
+            } elseif ($newNotes !== trim((string) $inquiry->admin_notes)) {
+                $validated['admin_notes'] = $newNotes;
+                $validated['notes_by']    = $currentUser->id;
+                $validated['notes_at']    = now();
+            } else {
+                // Same note as before, keep the original author and date
+                $validated['admin_notes'] = $inquiry->admin_notes;
+            }
+        }
+
+        // If staff updates internal notes
         if (!empty($newNotes) && $newNotes !== $inquiry->admin_notes && $currentUser) {
             $recipients = Admin::where('id', '!=', $currentUser->id)
                 ->whereIn('role', ['director', 'admin'])
@@ -138,15 +167,15 @@ class InquiryController extends Controller
             }
         }
 
-        // If status is approved
-        if ($validated['status'] === 'approved') {
+        // Record the approver the moment the inquiry becomes approved
+        if ($newStatus === 'approved' && $oldStatus !== 'approved') {
             $validated['approved_by'] = $currentUser ? $currentUser->id : null;
             $validated['approved_at'] = now();
         }
 
         // Track when inquiry was first responded / moved
         if (empty($inquiry->responded_at)) {
-            if ($validated['status'] !== 'pending' || !empty($request->input('admin_notes')) || !empty($request->input('director_comments'))) {
+            if ($newStatus !== 'pending' || !empty($newNotes) || !empty($request->input('director_comments'))) {
                 $validated['responded_at'] = now();
             }
         }
@@ -154,12 +183,16 @@ class InquiryController extends Controller
         $inquiry->update($validated);
 
         // Send email notifications on approval or decline
-        $this->sendStatusNotification($inquiry, $oldStatus, $validated['status']);
+        $this->sendStatusNotification($inquiry, $oldStatus, $newStatus);
 
-        $message = match ($validated['status']) {
-            'approved' => 'Inquiry record updated and approval email sent to ' . $inquiry->email . '.',
-            'declined' => 'Inquiry record updated and notification email sent to ' . $inquiry->email . '.',
-            default    => 'Inquiry record updated successfully.',
+        $statusChanged = $oldStatus !== $newStatus;
+        $message = match (true) {
+            $statusChanged && $newStatus === 'approved'
+                => 'Inquiry record updated and approval email sent to ' . $inquiry->email . '.',
+            $statusChanged && in_array($newStatus, ['declined', 'rejected'], true)
+                => 'Inquiry record updated and notification email sent to ' . $inquiry->email . '.',
+            default
+                => 'Inquiry record updated successfully.',
         };
 
         return redirect()->back()->with('success_message', $message);
@@ -171,8 +204,8 @@ class InquiryController extends Controller
     public function review(Request $request, Inquiry $inquiry): RedirectResponse
     {
         $currentUser = Auth::guard('admin')->user();
-        if ($currentUser && !$currentUser->canReview()) {
-            return redirect()->back()->with('error_message', 'Only the Director or Admin can submit reviews.');
+        if (!$currentUser || !$currentUser->isDirector()) {
+            return redirect()->back()->with('error_message', 'Only the Director can submit reviews.');
         }
 
         $request->validate([
@@ -224,14 +257,17 @@ class InquiryController extends Controller
     public function approve(Request $request, Inquiry $inquiry): RedirectResponse
     {
         $currentUser = Auth::guard('admin')->user();
+        if (!$currentUser || !$currentUser->isAdminRole()) {
+            return redirect()->back()->with('error_message', 'Only the Admin can approve inquiries.');
+        }
+
         $oldStatus = $inquiry->status;
 
         $inquiry->update([
             'status'       => 'approved',
-            'approved_by'  => $currentUser?->id,
+            'approved_by'  => $currentUser->id,
             'approved_at'  => now(),
             'responded_at' => $inquiry->responded_at ?? now(),
-            'admin_notes'  => $request->input('admin_notes', $inquiry->admin_notes),
         ]);
 
         $this->sendStatusNotification($inquiry, $oldStatus, 'approved');
@@ -240,21 +276,61 @@ class InquiryController extends Controller
     }
 
     /**
-     * Staff or Admin declines the inquiry request.
+     * Admin declines the inquiry request.
      */
     public function decline(Request $request, Inquiry $inquiry): RedirectResponse
     {
+        $currentUser = Auth::guard('admin')->user();
+        if (!$currentUser || !$currentUser->isAdminRole()) {
+            return redirect()->back()->with('error_message', 'Only the Admin can decline inquiries.');
+        }
+
         $oldStatus = $inquiry->status;
 
         $inquiry->update([
             'status'       => 'declined',
             'responded_at' => $inquiry->responded_at ?? now(),
-            'admin_notes'  => $request->input('admin_notes', $inquiry->admin_notes),
         ]);
 
         $this->sendStatusNotification($inquiry, $oldStatus, 'declined');
 
         return redirect()->back()->with('success_message', 'Inquiry request has been marked as Declined and notification email sent.');
+    }
+
+    /**
+     * Staff deletes the internal Staff note (only Staff can delete it).
+     */
+    public function destroyStaffNote(Inquiry $inquiry): RedirectResponse
+    {
+        $currentUser = Auth::guard('admin')->user();
+        if (!$currentUser || !$currentUser->isStaff()) {
+            return redirect()->back()->with('error_message', 'Only Staff can delete Staff notes.');
+        }
+
+        $inquiry->update([
+            'admin_notes' => null,
+            'notes_by'    => null,
+            'notes_at'    => null,
+        ]);
+
+        return redirect()->back()->with('success_message', 'Staff note deleted.');
+    }
+
+    /**
+     * Director deletes the Director review feedback (only the Director can delete it).
+     */
+    public function destroyDirectorComment(Inquiry $inquiry): RedirectResponse
+    {
+        $currentUser = Auth::guard('admin')->user();
+        if (!$currentUser || !$currentUser->isDirector()) {
+            return redirect()->back()->with('error_message', 'Only the Director can delete Director feedback.');
+        }
+
+        $inquiry->update([
+            'director_comments' => null,
+        ]);
+
+        return redirect()->back()->with('success_message', 'Director feedback deleted.');
     }
 
     public function destroy(Inquiry $inquiry): RedirectResponse

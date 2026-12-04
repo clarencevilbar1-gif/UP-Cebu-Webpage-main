@@ -2,6 +2,26 @@
 
 @section('title', 'Manage Inquiries & Booking Requests')
 
+@push('styles')
+<style>
+    /* Beeping glow for inquiries that are still Pending (waiting for the Admin's decision) */
+    @keyframes inq-status-beep {
+        0%, 100% { box-shadow: 0 0 0 0 rgba(212, 160, 23, 0.55), 0 0 5px 1px rgba(212, 160, 23, 0.30); }
+        50%      { box-shadow: 0 0 0 6px rgba(212, 160, 23, 0), 0 0 14px 3px rgba(212, 160, 23, 0.55); }
+    }
+    @keyframes inq-dot-beep {
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50%      { opacity: 0.35; transform: scale(0.7); }
+    }
+    .inq-status-pending { animation: inq-status-beep 1.6s ease-in-out infinite; cursor: help; }
+    .inq-status-pending:hover { animation-duration: 0.8s; }
+    .inq-dot-pending { animation: inq-dot-beep 1.6s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+        .inq-status-pending, .inq-dot-pending { animation: none; }
+    }
+</style>
+@endpush
+
 @section('content')
 <div class="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
     <div>
@@ -63,14 +83,14 @@
                     <th class="py-3.5 px-4 sm:px-6">Sender &amp; Org</th>
                     <th class="py-3.5 px-4">Subject &amp; Category</th>
                     <th class="py-3.5 px-4">Inquiry Status</th>
-                    <th class="py-3.5 px-4">Director / Notes</th>
+                    <th class="py-3.5 px-4">Director &amp; Staff Notes</th>
                     <th class="py-3.5 px-4">Received</th>
                     <th class="py-3.5 px-4 sm:px-6 text-right">Actions</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-border-card/60">
                 @forelse ($inquiriesList as $inq)
-                <tr class="hover:bg-cream-soft/50 transition-colors {{ $inq->status === 'pending' ? 'bg-amber-50/40' : '' }}">
+                <tr class="h-36 hover:bg-cream-soft/50 transition-colors {{ $inq->status === 'pending' ? 'bg-amber-50/40' : '' }}">
                     <td class="py-4 px-4 sm:px-6">
                         <span class="font-bold text-ink-base block text-sm">{{ $inq->full_name }}</span>
                         <span class="text-[11px] text-ink-muted block">{{ $inq->email }}</span>
@@ -129,24 +149,55 @@
                             @endif
                         </div>
                     </td>
-                    <td class="py-4 px-4 max-w-[220px]">
+                    <td class="py-4 px-4 min-w-[240px] max-w-[300px]">
+                        <!-- Fixed-size note previews: a row never grows, whatever the note length -->
+                        <div class="max-h-[110px] overflow-hidden space-y-1">
                         @if ($inq->director_comments)
-                            <div class="text-[10.5px] text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-1 line-clamp-2" title="Director Feedback: {{ $inq->director_comments }}">
-                                <span class="font-bold block text-[9.5px] uppercase text-maroon-base">
-                                    Director Note{{ $inq->reviewer ? ' (' . $inq->reviewer->full_name . ')' : '' }}:
-                                </span>
-                                {{ $inq->director_comments }}
+                            @php
+                                $dRole = $inq->reviewer?->role;
+                                $dBy = $inq->reviewer ? $inq->reviewer->full_name . ($dRole && $dRole !== 'director' ? ' (' . ucfirst($dRole) . ')' : '') : null;
+                            @endphp
+                            <!-- DIRECTOR NOTE (gold) -->
+                            <div role="button" tabindex="0" onclick="openInquiryById({{ $inq->id }})" onkeydown="if (event.key === 'Enter') openInquiryById({{ $inq->id }})"
+                                title="Director note{{ $dBy ? ' by ' . $dBy : '' }}{{ $inq->reviewed_at ? ' • ' . $inq->reviewed_at->format('M d, Y') : '' }}. Click to read the full note."
+                                class="rounded-lg bg-amber-50 border border-amber-200 border-l-4 border-l-gold-base px-2.5 py-1 cursor-pointer hover:bg-amber-100/70 transition-colors">
+                                <div class="flex items-center gap-1.5 leading-tight">
+                                    <span class="text-[9.5px] font-bold uppercase tracking-wider text-maroon-base shrink-0">Director</span>
+                                    @if ($dBy)
+                                    <span class="text-[9.5px] text-ink-muted truncate min-w-0">· {{ $dBy }}</span>
+                                    @endif
+                                    @if ($inq->reviewed_at)
+                                    <span class="ml-auto text-[9.5px] text-ink-muted whitespace-nowrap shrink-0">{{ $inq->reviewed_at->format('M d') }}</span>
+                                    @endif
+                                </div>
+                                <p class="text-[10.5px] text-amber-900 leading-snug mt-0.5 whitespace-pre-line break-words line-clamp-2">{{ $inq->director_comments }}</p>
                             </div>
                         @endif
                         @if ($inq->admin_notes)
-                            <div class="text-[10.5px] text-ink-muted bg-cream-soft border border-border-card/60 rounded px-2 py-1 line-clamp-2" title="Staff/Admin Note: {{ $inq->admin_notes }}">
-                                <span class="font-bold block text-[9.5px] uppercase text-ink-base">Staff/Admin Note:</span>
-                                {{ $inq->admin_notes }}
+                            @php
+                                $sRole = $inq->notesAuthor?->role;
+                                $sBy = $inq->notesAuthor ? $inq->notesAuthor->full_name . ($sRole && $sRole !== 'staff' ? ' (' . ucfirst($sRole) . ')' : '') : null;
+                            @endphp
+                            <!-- STAFF NOTE (green) -->
+                            <div role="button" tabindex="0" onclick="openInquiryById({{ $inq->id }})" onkeydown="if (event.key === 'Enter') openInquiryById({{ $inq->id }})"
+                                title="Staff note{{ $sBy ? ' by ' . $sBy : '' }}{{ $inq->notes_at ? ' • ' . $inq->notes_at->format('M d, Y') : '' }}. Click to read the full note."
+                                class="rounded-lg bg-green-base/5 border border-green-base/30 border-l-4 border-l-green-base px-2.5 py-1 cursor-pointer hover:bg-green-base/10 transition-colors">
+                                <div class="flex items-center gap-1.5 leading-tight">
+                                    <span class="text-[9.5px] font-bold uppercase tracking-wider text-green-dark shrink-0">Staff</span>
+                                    @if ($sBy)
+                                    <span class="text-[9.5px] text-ink-muted truncate min-w-0">· {{ $sBy }}</span>
+                                    @endif
+                                    @if ($inq->notes_at)
+                                    <span class="ml-auto text-[9.5px] text-ink-muted whitespace-nowrap shrink-0">{{ $inq->notes_at->format('M d') }}</span>
+                                    @endif
+                                </div>
+                                <p class="text-[10.5px] text-ink-base leading-snug mt-0.5 whitespace-pre-line break-words line-clamp-2">{{ $inq->admin_notes }}</p>
                             </div>
                         @endif
                         @if (!$inq->director_comments && !$inq->admin_notes)
                             <span class="text-[10px] text-ink-muted/50 italic">No notes yet</span>
                         @endif
+                        </div>
                     </td>
                     <td class="py-4 px-4 whitespace-nowrap text-ink-muted text-xs">
                         {{ $inq->created_at ? $inq->created_at->format('M d, Y') : '' }}
@@ -269,7 +320,7 @@
             </div>
 
             <!-- Existing Director Feedback Display -->
-            <div id="modal-director-feedback-box" class="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs hidden">
+            <div id="modal-director-feedback-box" class="p-3.5 rounded-xl bg-amber-50 border border-amber-300 border-l-4 border-l-gold-base text-xs hidden">
                 <div class="flex items-center justify-between gap-2 mb-1">
                     <div class="flex items-center gap-1.5 text-amber-900 font-bold uppercase tracking-wider text-[10.5px]">
                         <svg class="w-4 h-4 text-gold-deep" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -277,9 +328,51 @@
                         </svg>
                         <span>Director Review Feedback / Required Revisions:</span>
                     </div>
-                    <span id="modal-director-feedback-meta" class="text-[10px] text-ink-muted font-medium"></span>
+                    <div class="flex items-center gap-2">
+                        <span id="modal-director-feedback-meta" class="text-[10px] text-ink-muted font-medium text-right"></span>
+                        @if (Auth::guard('admin')->user()?->isDirector())
+                        <form id="director-comment-delete-form" method="POST" action="" onsubmit="return confirmDeleteComment(event, 'Director feedback')">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit" title="Delete this feedback"
+                                class="p-1 rounded-md text-red-600 hover:bg-red-100 transition-colors cursor-pointer">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
+                            </svg>
+                            </button>
+                        </form>
+                        @endif
+                    </div>
                 </div>
-                <p id="modal-director-feedback-text" class="text-ink-base leading-relaxed pl-5 whitespace-pre-wrap"></p>
+                <p id="modal-director-feedback-text" class="text-ink-base leading-relaxed pl-5 whitespace-pre-wrap break-words max-h-40 overflow-y-auto pr-1"></p>
+            </div>
+
+            <!-- POSTED STAFF NOTE (green, visible to every role, hidden until Staff posts a note) -->
+            <div id="modal-staff-notes-box" class="p-3.5 rounded-xl bg-green-base/5 border border-green-base/30 border-l-4 border-l-green-base text-xs hidden">
+                <div class="flex items-center justify-between gap-2 mb-1">
+                    <div class="flex items-center gap-1.5 text-green-dark font-bold uppercase tracking-wider text-[10.5px]">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
+                        </svg>
+                        <span>Internal Staff Notes / Coordination:</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span id="modal-staff-notes-meta" class="text-[10px] text-ink-muted font-medium text-right"></span>
+                        @if (Auth::guard('admin')->user()?->isStaff())
+                        <form id="staff-note-delete-form" method="POST" action="" onsubmit="return confirmDeleteComment(event, 'Staff note')">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit" title="Delete this note"
+                                class="p-1 rounded-md text-red-600 hover:bg-red-100 transition-colors cursor-pointer">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
+                            </svg>
+                            </button>
+                        </form>
+                        @endif
+                    </div>
+                </div>
+                <p id="modal-staff-notes-text" class="text-ink-base leading-relaxed pl-5 whitespace-pre-wrap break-words max-h-40 overflow-y-auto pr-1"></p>
             </div>
 
             <!-- Approval / Handler Information Display -->
@@ -292,8 +385,8 @@
                 </div>
             </div>
 
-            <!-- DIRECTOR REVIEW FORM (For Director or Admin) -->
-            @if (Auth::guard('admin')->user()?->canReview())
+            <!-- DIRECTOR REVIEW FORM (Director only) -->
+            @if (Auth::guard('admin')->user()?->isDirector())
             <div class="p-4 rounded-xl border border-gold-base/50 bg-gold-light/20 space-y-3">
                 <div class="flex items-center justify-between">
                     <span class="text-xs font-bold uppercase tracking-wider text-maroon-base flex items-center gap-1.5">
@@ -306,7 +399,7 @@
                 <form id="inquiry-director-review-form" method="POST" action="" class="space-y-3">
                     @csrf
                     <div>
-                        <textarea id="director-comment-input" name="director_comments" rows="2"
+                        <textarea id="director-comment-input" name="director_comments" rows="2" maxlength="5000"
                             placeholder="Write review comments or notes on what's wrong / what needs adjustment before approval..."
                             class="w-full px-3.5 py-2 bg-white border border-border-card rounded-lg text-xs text-ink-base focus:border-maroon-base focus:outline-none"></textarea>
                     </div>
@@ -330,53 +423,72 @@
                 @csrf
                 @method('PUT')
 
-                <!-- INQUIRY STATUS COMBOBOX & PREFERRED VISIT DATE -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                @php
+                    // Everyone can SEE the status; only the Admin can CHANGE it
+                    $canChangeStatus = (bool) Auth::guard('admin')->user()?->isAdminRole();
+                @endphp
+
+                <!-- INQUIRY STATUS (badge for all roles, dropdown for Admin only) -->
+                <div class="grid grid-cols-1 gap-3">
                     <div>
-                        <label for="modal-status-select" class="block text-xs font-bold uppercase tracking-wider text-ink-base mb-1">
-                            Inquiry Status
-                        </label>
-                        <select id="modal-status-select" name="status" required
-                            class="w-full px-3 py-2 bg-cream-soft border border-border-card rounded-lg text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none">
-                            <option value="pending">Pending</option>
+                        <div class="flex items-center gap-2 mb-1.5 min-h-[1.5rem]">
+                            <label for="modal-status-select" class="block text-xs font-bold uppercase tracking-wider text-ink-base">
+                                Inquiry Status
+                            </label>
+                            <span id="modal-status-badge"></span>
+                        </div>
+                        @if ($canChangeStatus)
+                        <select id="modal-status-select" name="status"
+                            class="w-full h-12 px-3 py-2 bg-cream-soft border border-border-card rounded-lg text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none">
+                            <option value="" selected disabled hidden>Select a decision...</option>
                             <option value="approved">Approved</option>
                             <option value="declined">Declined</option>
                         </select>
-                    </div>
-
-                    <div>
-                        <label for="modal-preferred-date" class="block text-xs font-bold uppercase tracking-wider text-ink-base mb-1">
-                            Scheduled / Target Visit Date
-                        </label>
-                        <input type="date" id="modal-preferred-date" name="preferred_date"
-                            class="w-full px-3 py-2 bg-cream-soft border border-border-card rounded-lg text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none" />
+                        @else
+                        <p class="text-[11px] text-ink-muted leading-snug">
+                            Only the Admin can approve or decline an inquiry.
+                        </p>
+                        @endif
                     </div>
                 </div>
+                @if ($canChangeStatus)
                 <p class="text-[11px] text-ink-muted mt-1 flex items-center gap-1.5">
                     <svg class="w-3.5 h-3.5 text-maroon-base shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25m19.5 0v.243a2.25 2.25 0 0 1-1.07 1.916l-7.5 4.615a2.25 2.25 0 0 1-2.36 0L3.32 8.91a2.25 2.25 0 0 1-1.07-1.916V6.75" />
                     </svg>
-                    <span>Selecting <strong>Approved</strong> or <strong>Declined</strong> sends an automated official email to the sender. Setting a date tracks days remaining.</span>
+                    <span>Selecting <strong>Approved</strong> or <strong>Declined</strong> sends an automated official email to the sender.</span>
                 </p>
+                @endif
 
-                <div>
-                    <label for="modal-notes" class="block text-xs font-bold uppercase tracking-wider text-ink-base mb-1">
-                        Internal Staff Notes / Coordination
-                    </label>
-                    <textarea id="modal-notes" name="admin_notes" rows="2"
+                @if (Auth::guard('admin')->user()?->isStaff())
+                <!-- INTERNAL STAFF NOTES (Staff only can write) -->
+                <div class="p-3.5 rounded-xl bg-green-base/5 border border-green-base/30 border-l-4 border-l-green-base">
+                    <div class="flex items-center justify-between gap-2 mb-1.5">
+                        <label for="modal-notes" class="flex items-center gap-1.5 text-green-dark font-bold uppercase tracking-wider text-[10.5px]">
+                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
+                            </svg>
+                            <span>Staff Notes &amp; Coordination</span>
+                        </label>
+                        <span class="text-[10px] text-ink-muted font-medium text-right">Log findings, assignments, or follow-ups</span>
+                    </div>
+                    <textarea id="modal-notes" name="admin_notes" rows="2" maxlength="5000"
                         placeholder="Log consultation findings, coordinator assignments, or follow-up notes here..."
-                        class="w-full px-3.5 py-2 bg-cream-soft border border-border-card rounded-lg text-xs text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none"></textarea>
+                        class="w-full px-3.5 py-2 bg-white border border-border-card rounded-lg text-xs text-ink-base focus:border-green-base focus:outline-none"></textarea>
                 </div>
+                @endif
 
                 <div class="flex items-center justify-end gap-3 pt-2">
                     <button type="button" onclick="closeInquiryModal()"
                         class="px-4 py-2 rounded-lg border border-border-card text-xs font-semibold text-ink-muted hover:bg-cream-soft cursor-pointer">
                         Close
                     </button>
+                    @if ($canChangeStatus || Auth::guard('admin')->user()?->isStaff())
                     <button type="submit"
                         class="px-5 py-2 rounded-lg bg-maroon-base hover:bg-maroon-hover text-white text-xs font-bold shadow-xs transition-all cursor-pointer">
-                        Update Status &amp; Notes
+                        {{ $canChangeStatus ? 'Update Status' : 'Update Notes' }}
                     </button>
+                    @endif
                 </div>
             </form>
         </div>
@@ -388,6 +500,56 @@ const INQUIRIES_DATA = @json($inquiriesList->items());
 const SELECTED_INQUIRY = @json($selectedInquiry);
 
 let currentInquiryId = null;
+
+// "By Name (Role) • Dec 3, 2026" label for notes and feedback
+function buildByline(person, when) {
+    let meta = '';
+    if (person && person.full_name) {
+        meta = 'By ' + person.full_name;
+        if (person.role) {
+            meta += ' (' + person.role.charAt(0).toUpperCase() + person.role.slice(1) + ')';
+        }
+    }
+    if (when) {
+        const d = new Date(when);
+        meta += (meta ? ' • ' : '') + (!isNaN(d.getTime())
+            ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+            : when);
+    }
+    return meta;
+}
+
+// Colored status badge shown next to "Inquiry Status" (Pending gets the beeping glow)
+const STATUS_BADGES = {
+    pending:  { label: 'Pending',  badge: 'bg-amber-100 text-amber-900 border-amber-400', dot: 'bg-amber-500', pulse: true },
+    approved: { label: 'Approved', badge: 'bg-green-100 text-green-800 border-green-300', dot: 'bg-green-600', pulse: false },
+    declined: { label: 'Declined', badge: 'bg-red-100 text-red-800 border-red-300',       dot: 'bg-red-600',   pulse: false },
+};
+
+function renderStatusBadge(rawStatus) {
+    const el = document.getElementById('modal-status-badge');
+    if (!el) return;
+
+    let key = rawStatus || 'pending';
+    if (key === 'rejected') key = 'declined';
+
+    const fallbackLabel = key.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
+    const st = STATUS_BADGES[key] || {
+        label: fallbackLabel, badge: 'bg-gray-100 text-gray-700 border-gray-300', dot: 'bg-gray-400', pulse: false
+    };
+
+    el.className = 'inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border '
+        + st.badge + (st.pulse ? ' inq-status-pending' : '');
+    el.title = st.pulse ? 'Waiting for the Admin to approve or decline' : '';
+    el.textContent = '';
+
+    const dot = document.createElement('span');
+    dot.className = 'w-1.5 h-1.5 rounded-full ' + st.dot + (st.pulse ? ' inq-dot-pending' : '');
+    const text = document.createElement('span');
+    text.textContent = st.label;
+    el.appendChild(dot);
+    el.appendChild(text);
+}
 
 function openInquiryById(id) {
     let inq = INQUIRIES_DATA.find(item => item.id === Number(id));
@@ -412,11 +574,37 @@ function openInquiryModal(inq) {
     let currentStatus = inq.status || 'pending';
     if (currentStatus === 'rejected') {
         currentStatus = 'declined';
-    } else if (!['pending', 'approved', 'declined'].includes(currentStatus)) {
-        currentStatus = 'pending';
     }
-    document.getElementById('modal-status-select').value = currentStatus;
-    document.getElementById('modal-notes').value = inq.admin_notes || '';
+    renderStatusBadge(currentStatus);
+    // Only the Admin has the dropdown; it starts empty until a decision (Approved / Declined) is made
+    const statusSelect = document.getElementById('modal-status-select');
+    if (statusSelect) {
+        if (['approved', 'declined'].includes(currentStatus)) {
+            statusSelect.value = currentStatus;
+        } else {
+            statusSelect.selectedIndex = 0; // show the "Select a decision..." placeholder
+        }
+    }
+    // Staff see an editable notes box; Director and Admin see the notes read-only (if any)
+    const notesByline = inq.admin_notes ? buildByline(inq.notes_author, inq.notes_at) : '';
+    const notesInput = document.getElementById('modal-notes');
+    if (notesInput) {
+        notesInput.value = inq.admin_notes || '';
+    }
+    const staffNotesBox = document.getElementById('modal-staff-notes-box');
+    const staffNotesText = document.getElementById('modal-staff-notes-text');
+    const staffNotesMeta = document.getElementById('modal-staff-notes-meta');
+    if (staffNotesBox && staffNotesText) {
+        if (inq.admin_notes) {
+            staffNotesText.textContent = inq.admin_notes;
+            if (staffNotesMeta) staffNotesMeta.textContent = notesByline;
+            staffNotesBox.classList.remove('hidden');
+        } else {
+            staffNotesText.textContent = '';
+            if (staffNotesMeta) staffNotesMeta.textContent = '';
+            staffNotesBox.classList.add('hidden');
+        }
+    }
 
     // Response Turnaround & Moved monitoring
     const turn = inq.response_turnaround;
@@ -440,10 +628,6 @@ function openInquiryModal(inq) {
     // Visit / Booking Schedule Monitoring
     const visitCountdown = inq.visit_countdown;
     const modalVisitDate = inq.preferred_date ? String(inq.preferred_date).substring(0, 10) : '';
-    const preferredDateInput = document.getElementById('modal-preferred-date');
-    if (preferredDateInput) {
-        preferredDateInput.value = modalVisitDate;
-    }
 
     const visitBox = document.getElementById('modal-visit-box');
     const noVisitText = document.getElementById('modal-no-visit-text');
@@ -473,15 +657,7 @@ function openInquiryModal(inq) {
     if (inq.director_comments && inq.director_comments.trim() !== '') {
         feedbackText.textContent = inq.director_comments;
         if (feedbackMeta) {
-            let meta = '';
-            if (inq.reviewer && inq.reviewer.full_name) {
-                meta += 'By ' + inq.reviewer.full_name;
-            }
-            if (inq.reviewed_at) {
-                const rDate = new Date(inq.reviewed_at);
-                meta += (meta ? ' • ' : '') + (!isNaN(rDate.getTime()) ? rDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : inq.reviewed_at);
-            }
-            feedbackMeta.textContent = meta;
+            feedbackMeta.textContent = buildByline(inq.reviewer, inq.reviewed_at);
         }
         feedbackBox.classList.remove('hidden');
     } else {
@@ -517,6 +693,16 @@ function openInquiryModal(inq) {
         reviewForm.action = "{{ url('admin/inquiries') }}/" + inq.id + "/review";
     }
 
+    // Delete-comment forms (Director deletes Director feedback, Staff deletes Staff notes)
+    const directorDeleteForm = document.getElementById('director-comment-delete-form');
+    if (directorDeleteForm) {
+        directorDeleteForm.action = "{{ url('admin/inquiries') }}/" + inq.id + "/director-comment";
+    }
+    const staffDeleteForm = document.getElementById('staff-note-delete-form');
+    if (staffDeleteForm) {
+        staffDeleteForm.action = "{{ url('admin/inquiries') }}/" + inq.id + "/staff-note";
+    }
+
     document.getElementById('inquiry-detail-modal').classList.remove('hidden');
 }
 
@@ -535,6 +721,26 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 });
+
+// Confirm before deleting a posted comment (Director feedback or Staff note)
+function confirmDeleteComment(e, label) {
+    e.preventDefault();
+    const form = e.target;
+    Swal.fire({
+        title: 'Delete this ' + label + '?',
+        text: 'It will be permanently removed and no longer visible to any role.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#7B1113',
+        cancelButtonColor: '#6B7280',
+        confirmButtonText: 'Yes, delete it'
+    }).then((result) => {
+        if (result.isConfirmed) {
+            form.submit();
+        }
+    });
+    return false;
+}
 
 function confirmDelete(e) {
     e.preventDefault();

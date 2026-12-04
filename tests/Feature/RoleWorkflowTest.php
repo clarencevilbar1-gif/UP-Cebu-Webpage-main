@@ -217,7 +217,7 @@ class RoleWorkflowTest extends TestCase
         ]);
     }
 
-    public function test_staff_can_update_inquiry_status_and_notes(): void
+    public function test_staff_can_update_notes_but_not_status(): void
     {
         $inquiry = Inquiry::create([
             'full_name'      => 'Original Visitor',
@@ -239,16 +239,18 @@ class RoleWorkflowTest extends TestCase
 
         $response->assertRedirect();
 
+        // The note is saved together with its author, but only the Admin can change the status
         $this->assertDatabaseHas('inquiries', [
-            'id'             => $inquiry->id,
-            'full_name'      => 'Original Visitor',
-            'email'          => 'original@startup.ph',
-            'status'         => 'approved',
-            'admin_notes'    => 'Staff assigned coordinator and booked meeting room.',
+            'id'          => $inquiry->id,
+            'full_name'   => 'Original Visitor',
+            'email'       => 'original@startup.ph',
+            'status'      => 'pending',
+            'admin_notes' => 'Staff assigned coordinator and booked meeting room.',
+            'notes_by'    => $this->staff->id,
         ]);
     }
 
-    public function test_staff_can_approve_decline_and_set_pending_status(): void
+    public function test_only_admin_can_approve_and_decline_inquiries(): void
     {
         Mail::fake();
 
@@ -261,9 +263,20 @@ class RoleWorkflowTest extends TestCase
             'status'         => 'pending',
         ]);
 
-        $this->actingAs($this->staff, 'admin');
+        // Staff and Director cannot approve or decline
+        foreach ([$this->staff, $this->director] as $user) {
+            $this->actingAs($user, 'admin');
+            $this->post(route('admin.inquiries.approve', $inquiry->id))->assertRedirect();
+            $this->post(route('admin.inquiries.decline', $inquiry->id))->assertRedirect();
+        }
+        $this->assertDatabaseHas('inquiries', [
+            'id'     => $inquiry->id,
+            'status' => 'pending',
+        ]);
+        Mail::assertNothingSent();
 
-        // 1. Staff approves inquiry
+        // Admin approves
+        $this->actingAs($this->admin, 'admin');
         $approveRes = $this->post(route('admin.inquiries.approve', $inquiry->id));
         $approveRes->assertRedirect();
         $this->assertDatabaseHas('inquiries', [
@@ -274,7 +287,7 @@ class RoleWorkflowTest extends TestCase
             return $mail->hasTo('applicant@test.ph') && $mail->organizationName === 'Applicant Org';
         });
 
-        // 2. Staff declines inquiry
+        // Admin declines
         $declineRes = $this->post(route('admin.inquiries.decline', $inquiry->id));
         $declineRes->assertRedirect();
         $this->assertDatabaseHas('inquiries', [
@@ -284,18 +297,72 @@ class RoleWorkflowTest extends TestCase
         Mail::assertSent(InquiryDeclinedMail::class, function ($mail) {
             return $mail->hasTo('applicant@test.ph') && $mail->organizationName === 'Applicant Org';
         });
+    }
 
-        // 3. Staff resets status to pending via update
-        $pendingRes = $this->put(route('admin.inquiries.update', $inquiry->id), [
-            'status'      => 'pending',
-            'admin_notes' => 'Returned to pending queue.',
+    public function test_only_staff_can_delete_staff_note(): void
+    {
+        $inquiry = Inquiry::create([
+            'full_name'         => 'Note Owner',
+            'affiliation'       => 'Some Org',
+            'email'             => 'owner@test.ph',
+            'subject'           => 'Notes test',
+            'message'           => 'Message body.',
+            'status'            => 'pending',
+            'admin_notes'       => 'Staff note to remove.',
+            'notes_by'          => $this->staff->id,
+            'notes_at'          => now(),
+            'director_comments' => 'Director feedback to keep.',
+            'reviewed_by'       => $this->director->id,
         ]);
-        $pendingRes->assertRedirect();
-        $this->assertDatabaseHas('inquiries', [
-            'id'          => $inquiry->id,
-            'status'      => 'pending',
-            'admin_notes' => 'Returned to pending queue.',
+
+        // Director and Admin cannot delete the Staff note
+        foreach ([$this->director, $this->admin] as $user) {
+            $this->actingAs($user, 'admin');
+            $this->delete(route('admin.inquiries.staff-note.destroy', $inquiry->id))->assertRedirect();
+        }
+        $this->assertEquals('Staff note to remove.', $inquiry->fresh()->admin_notes);
+
+        // Staff can
+        $this->actingAs($this->staff, 'admin');
+        $this->delete(route('admin.inquiries.staff-note.destroy', $inquiry->id))->assertRedirect();
+
+        $fresh = $inquiry->fresh();
+        $this->assertNull($fresh->admin_notes);
+        $this->assertNull($fresh->notes_by);
+        $this->assertNull($fresh->notes_at);
+        $this->assertEquals('Director feedback to keep.', $fresh->director_comments);
+    }
+
+    public function test_only_director_can_delete_director_feedback(): void
+    {
+        $inquiry = Inquiry::create([
+            'full_name'         => 'Feedback Owner',
+            'affiliation'       => 'Some Org',
+            'email'             => 'feedback@test.ph',
+            'subject'           => 'Feedback test',
+            'message'           => 'Message body.',
+            'status'            => 'reviewed',
+            'admin_notes'       => 'Staff note to keep.',
+            'notes_by'          => $this->staff->id,
+            'notes_at'          => now(),
+            'director_comments' => 'Director feedback to remove.',
+            'reviewed_by'       => $this->director->id,
         ]);
+
+        // Staff and Admin cannot delete the Director feedback
+        foreach ([$this->staff, $this->admin] as $user) {
+            $this->actingAs($user, 'admin');
+            $this->delete(route('admin.inquiries.director-comment.destroy', $inquiry->id))->assertRedirect();
+        }
+        $this->assertEquals('Director feedback to remove.', $inquiry->fresh()->director_comments);
+
+        // Director can
+        $this->actingAs($this->director, 'admin');
+        $this->delete(route('admin.inquiries.director-comment.destroy', $inquiry->id))->assertRedirect();
+
+        $fresh = $inquiry->fresh();
+        $this->assertNull($fresh->director_comments);
+        $this->assertEquals('Staff note to keep.', $fresh->admin_notes);
     }
 
     public function test_approved_inquiry_sends_email_with_organization_name(): void
@@ -311,11 +378,10 @@ class RoleWorkflowTest extends TestCase
             'status'      => 'pending',
         ]);
 
-        $this->actingAs($this->staff, 'admin');
+        $this->actingAs($this->admin, 'admin');
 
         $response = $this->put(route('admin.inquiries.update', $inquiry->id), [
             'status'      => 'approved',
-            'admin_notes' => 'Approved booking schedule.',
         ]);
 
         $response->assertRedirect();
@@ -347,11 +413,10 @@ class RoleWorkflowTest extends TestCase
             'status'      => 'pending',
         ]);
 
-        $this->actingAs($this->staff, 'admin');
+        $this->actingAs($this->admin, 'admin');
 
         $response = $this->put(route('admin.inquiries.update', $inquiry->id), [
             'status'      => 'declined',
-            'admin_notes' => 'Not aligned with current thrust.',
         ]);
 
         $response->assertRedirect();
@@ -439,4 +504,3 @@ class RoleWorkflowTest extends TestCase
         $inquiryPage->assertSee($this->director->full_name);
     }
 }
-

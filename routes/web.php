@@ -60,6 +60,8 @@ Route::prefix('admin')->group(function () {
         Route::post('/inquiries/{inquiry}/approve', [AdminInquiryController::class, 'approve'])->name('admin.inquiries.approve');
         Route::post('/inquiries/{inquiry}/decline', [AdminInquiryController::class, 'decline'])->name('admin.inquiries.decline');
         Route::post('/inquiries/{inquiry}/review', [AdminInquiryController::class, 'review'])->name('admin.inquiries.review');
+        Route::delete('/inquiries/{inquiry}/staff-note', [AdminInquiryController::class, 'destroyStaffNote'])->name('admin.inquiries.staff-note.destroy');
+        Route::delete('/inquiries/{inquiry}/director-comment', [AdminInquiryController::class, 'destroyDirectorComment'])->name('admin.inquiries.director-comment.destroy');
         Route::resource('inquiries', AdminInquiryController::class)
             ->only(['index', 'show', 'update', 'destroy'])
             ->names('admin.inquiries');

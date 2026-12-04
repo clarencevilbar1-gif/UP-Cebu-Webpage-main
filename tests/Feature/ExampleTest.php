@@ -265,7 +265,8 @@ class ExampleTest extends TestCase
         ]);
         $updateResponse->assertStatus(302);
         $this->assertEquals('resolved', $inquiry->fresh()->status);
-        $this->assertEquals('Consultation finished and license issued.', $inquiry->fresh()->admin_notes);
+        // Internal staff notes are written by Staff only, so the Admin's note is ignored
+        $this->assertNotEquals('Consultation finished and license issued.', $inquiry->fresh()->admin_notes);
 
         // 2. Delete Inquiry
         $deleteResponse = $this->actingAs($admin, 'admin')->delete("/admin/inquiries/{$inquiry->id}");
@@ -273,4 +274,3 @@ class ExampleTest extends TestCase
         $this->assertDatabaseMissing('inquiries', ['id' => $inquiry->id]);
     }
 }
-

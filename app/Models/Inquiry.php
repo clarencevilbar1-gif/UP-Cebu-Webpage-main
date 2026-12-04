@@ -22,6 +22,8 @@ class Inquiry extends Model
         'message',
         'status',
         'admin_notes',
+        'notes_by',
+        'notes_at',
         'director_comments',
         'reviewed_by',
         'approved_by',
@@ -41,6 +43,7 @@ class Inquiry extends Model
     {
         return [
             'preferred_date' => 'date',
+            'notes_at'       => 'datetime',
             'reviewed_at'    => 'datetime',
             'approved_at'    => 'datetime',
             'responded_at'   => 'datetime',
@@ -201,6 +204,14 @@ class Inquiry extends Model
     public function approver()
     {
         return $this->belongsTo(Admin::class, 'approved_by');
+    }
+
+    /**
+     * The Staff member who wrote the internal staff note.
+     */
+    public function notesAuthor()
+    {
+        return $this->belongsTo(Admin::class, 'notes_by');
     }
 
     public function scopePending($query)
