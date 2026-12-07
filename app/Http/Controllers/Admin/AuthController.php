@@ -75,6 +75,7 @@ class AuthController extends Controller
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect()->route('home')->with('success_message', 'You have been safely signed out.');
+        // Back to the admin login page, so the next sign-in (or role switch) is one click away
+        return redirect()->route('admin.login')->with('success_message', 'You have been safely signed out.');
     }
 }

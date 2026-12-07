@@ -23,13 +23,14 @@ class InquiryController extends Controller
         $status = trim($request->query('status', 'all'));
         $search = trim($request->query('search', ''));
 
-        $allowedStatuses = ['pending', 'approved', 'declined', 'rejected', 'in_review', 'reviewed', 'resolved', 'archived'];
+        $allowedStatuses = ['pending', 'approved', 'declined', 'resolved', 'archived', 'needs_revision'];
 
         $inquiriesList = Inquiry::query()
             ->with(['reviewer', 'approver', 'notesAuthor'])
             ->when($status !== 'all' && in_array($status, $allowedStatuses), function ($query) use ($status) {
-                if (in_array($status, ['declined', 'rejected'])) {
-                    $query->whereIn('status', ['declined', 'rejected']);
+                if ($status === 'needs_revision') {
+                    // The Director's flag, kept separate from the inquiry status (only while still pending)
+                    $query->where('review_status', 'needs_revision')->where('status', 'pending');
                 } else {
                     $query->where('status', $status);
                 }
@@ -66,7 +67,7 @@ class InquiryController extends Controller
         // Details submitted by the client (name, email, contact, organization, type,
         // visit date, subject, message) are read-only and are never accepted here.
         $validated = $request->validate([
-            'status'            => 'nullable|string|in:pending,approved,declined,rejected,in_review,reviewed,resolved,archived',
+            'status'            => 'nullable|string|in:pending,approved,declined,resolved,archived',
             'admin_notes'       => 'nullable|string|max:5000',
             'director_comments' => 'nullable|string|max:5000',
         ]);
@@ -189,7 +190,7 @@ class InquiryController extends Controller
         $message = match (true) {
             $statusChanged && $newStatus === 'approved'
                 => 'Inquiry record updated and approval email sent to ' . $inquiry->email . '.',
-            $statusChanged && in_array($newStatus, ['declined', 'rejected'], true)
+            $statusChanged && $newStatus === 'declined'
                 => 'Inquiry record updated and notification email sent to ' . $inquiry->email . '.',
             default
                 => 'Inquiry record updated successfully.',
@@ -208,20 +209,45 @@ class InquiryController extends Controller
             return redirect()->back()->with('error_message', 'Only the Director can submit reviews.');
         }
 
+        // Every review needs a comment: it is where the Director explains the full story
         $request->validate([
-            'director_comments' => 'nullable|string|max:5000',
-            'review_decision'   => 'required|string|in:reviewed,rejected,in_review',
+            'director_comments' => 'required|string|max:5000',
+            'review_decision'   => 'required|string|in:reviewed,needs_revision',
         ]);
+
+        $decision = $request->input('review_decision');
+        $decided = in_array($inquiry->status, ['approved', 'declined'], true);
+
+        // Once the Admin has decided, a follow-up flag no longer makes sense. The Director can still comment.
+        if ($decided && $decision === 'needs_revision') {
+            return redirect()->back()->with('error_message', 'This inquiry is already ' . $inquiry->status . ', so it can no longer be flagged for follow-up. You can still post a comment.');
+        }
 
         $feedbackComments = trim($request->input('director_comments', ''));
 
-        $inquiry->update([
-            'director_comments' => $feedbackComments ?: null,
-            'status'            => $request->input('review_decision'),
+        // Before a decision the comment is edited in place. After the Admin has decided, a new comment is
+        // added under the existing ones with the date, so what was said earlier stays on record.
+        $storedComments = $feedbackComments;
+        if ($decided) {
+            $entry = '[' . now()->format('M d, Y g:i A') . '] ' . $feedbackComments;
+            $existingComments = trim((string) $inquiry->director_comments);
+            $storedComments = $existingComments === '' ? $entry : $existingComments . "\n\n" . $entry;
+        }
+
+        $reviewData = [
+            'director_comments' => $storedComments,
             'reviewed_by'       => $currentUser->id,
             'reviewed_at'       => now(),
             'responded_at'      => $inquiry->responded_at ?? now(),
-        ]);
+        ];
+
+        // Before a decision, posting a comment marks the inquiry Reviewed and flagging marks it for follow-up.
+        // After a decision, the review mark is left alone (it is only filled in if it was missing).
+        if (!$decided || empty($inquiry->review_status)) {
+            $reviewData['review_status'] = $decision;
+        }
+
+        $inquiry->update($reviewData);
 
         if (!empty($feedbackComments)) {
             // Strictly in-system notification (No email)
@@ -355,7 +381,7 @@ class InquiryController extends Controller
         try {
             if ($newStatus === 'approved') {
                 Mail::to($inquiry->email)->send(new InquiryApprovedMail($inquiry));
-            } elseif ($newStatus === 'declined' || $newStatus === 'rejected') {
+            } elseif ($newStatus === 'declined') {
                 Mail::to($inquiry->email)->send(new InquiryDeclinedMail($inquiry));
             }
         } catch (\Throwable $e) {

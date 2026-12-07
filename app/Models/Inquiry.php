@@ -25,6 +25,7 @@ class Inquiry extends Model
         'notes_by',
         'notes_at',
         'director_comments',
+        'review_status',
         'reviewed_by',
         'approved_by',
         'reviewed_at',
@@ -221,10 +222,12 @@ class Inquiry extends Model
 
     public function scopeFilterByStatus($query, $status)
     {
-        if ($status && in_array($status, ['pending', 'approved', 'declined', 'rejected', 'in_review', 'reviewed', 'resolved', 'archived'])) {
-            if (in_array($status, ['declined', 'rejected'])) {
-                return $query->whereIn('status', ['declined', 'rejected']);
-            }
+        // "Needs revision" is the Director's review verdict, not an inquiry status
+        if ($status === 'needs_revision') {
+            return $query->where('review_status', 'needs_revision');
+        }
+
+        if ($status && in_array($status, ['pending', 'approved', 'declined', 'resolved', 'archived'])) {
             return $query->where('status', $status);
         }
         return $query;

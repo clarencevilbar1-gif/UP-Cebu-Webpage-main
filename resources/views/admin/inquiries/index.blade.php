@@ -49,8 +49,12 @@
         Approved
     </a>
     <a href="{{ route('admin.inquiries.index', ['status' => 'declined', 'search' => request('search')]) }}"
-        class="px-3.5 py-1.5 rounded-full whitespace-nowrap transition-colors {{ in_array($status, ['declined', 'rejected']) ? 'bg-red-700 text-white font-bold' : 'bg-white border border-border-card text-ink-muted hover:bg-cream-soft' }}">
+        class="px-3.5 py-1.5 rounded-full whitespace-nowrap transition-colors {{ $status === 'declined' ? 'bg-red-700 text-white font-bold' : 'bg-white border border-border-card text-ink-muted hover:bg-cream-soft' }}">
         Declined
+    </a>
+    <a href="{{ route('admin.inquiries.index', ['status' => 'needs_revision', 'search' => request('search')]) }}"
+        class="px-3.5 py-1.5 rounded-full whitespace-nowrap transition-colors {{ $status === 'needs_revision' ? 'bg-orange-600 text-white font-bold' : 'bg-white border border-border-card text-ink-muted hover:bg-cream-soft' }}">
+        Needs Follow-up
     </a>
 </div>
 
@@ -90,7 +94,7 @@
             </thead>
             <tbody class="divide-y divide-border-card/60">
                 @forelse ($inquiriesList as $inq)
-                <tr class="h-36 hover:bg-cream-soft/50 transition-colors {{ $inq->status === 'pending' ? 'bg-amber-50/40' : '' }}">
+                <tr class="h-40 hover:bg-cream-soft/50 transition-colors {{ $inq->status === 'pending' ? 'bg-amber-50/40' : '' }}">
                     <td class="py-4 px-4 sm:px-6">
                         <span class="font-bold text-ink-base block text-sm">{{ $inq->full_name }}</span>
                         <span class="text-[11px] text-ink-muted block">{{ $inq->email }}</span>
@@ -118,13 +122,13 @@
                             $badgeClass = match($inq->status) {
                                 'pending'              => 'bg-amber-100 text-amber-800 border-amber-300',
                                 'approved'             => 'bg-green-100 text-green-800 border-green-300',
-                                'rejected', 'declined' => 'bg-red-100 text-red-800 border-red-300',
+                                'declined'             => 'bg-red-100 text-red-800 border-red-300',
                                 default                => 'bg-gray-100 text-gray-700 border-gray-300',
                             };
                             $badgeLabel = match($inq->status) {
                                 'pending'              => 'Pending',
                                 'approved'             => 'Approved',
-                                'rejected', 'declined' => 'Declined',
+                                'declined'             => 'Declined',
                                 default                => ucfirst(str_replace('_', ' ', $inq->status)),
                             };
                             $turn = $inq->response_turnaround;
@@ -134,6 +138,14 @@
                             <span class="text-[10px] uppercase font-bold px-2.5 py-1 rounded-full border inline-block {{ $badgeClass }}">
                                 {{ $badgeLabel }}
                             </span>
+                            @if ($inq->review_status && !in_array($inq->status, ['approved', 'declined']))
+                            <div class="block">
+                                <span class="text-[9px] uppercase font-bold px-2 py-0.5 rounded-full border inline-block {{ $inq->review_status === 'needs_revision' ? 'bg-orange-100 text-orange-800 border-orange-300' : 'bg-sky-100 text-sky-800 border-sky-300' }}"
+                                    title="Director review">
+                                    {{ $inq->review_status === 'needs_revision' ? 'Needs follow-up' : 'Reviewed' }}
+                                </span>
+                            </div>
+                            @endif
                             <div class="block">
                                 <span class="inline-flex items-center gap-1 text-[9px] font-semibold px-2 py-0.5 rounded border {{ $turn['badge'] }}" title="{{ $turn['label'] }}">
                                     <svg class="w-2.5 h-2.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -154,6 +166,9 @@
                         <div class="max-h-[110px] overflow-hidden space-y-1">
                         @if ($inq->director_comments)
                             @php
+                                // Comments added after a decision are stacked with a date stamp; the table shows the newest one
+                                $dParts = preg_split('/\n\n(?=\[[A-Za-z]{3} \d{2}, \d{4} )/', $inq->director_comments);
+                                $dLatest = end($dParts);
                                 $dRole = $inq->reviewer?->role;
                                 $dBy = $inq->reviewer ? $inq->reviewer->full_name . ($dRole && $dRole !== 'director' ? ' (' . ucfirst($dRole) . ')' : '') : null;
                             @endphp
@@ -170,7 +185,7 @@
                                     <span class="ml-auto text-[9.5px] text-ink-muted whitespace-nowrap shrink-0">{{ $inq->reviewed_at->format('M d') }}</span>
                                     @endif
                                 </div>
-                                <p class="text-[10.5px] text-amber-900 leading-snug mt-0.5 whitespace-pre-line break-words line-clamp-2">{{ $inq->director_comments }}</p>
+                                <p class="text-[10.5px] text-amber-900 leading-snug mt-0.5 whitespace-pre-line break-words line-clamp-2">{{ $dLatest }}</p>
                             </div>
                         @endif
                         @if ($inq->admin_notes)
@@ -326,7 +341,7 @@
                         <svg class="w-4 h-4 text-gold-deep" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" />
                         </svg>
-                        <span>Director Review Feedback / Required Revisions:</span>
+                        <span>Director Review Feedback:</span>
                     </div>
                     <div class="flex items-center gap-2">
                         <span id="modal-director-feedback-meta" class="text-[10px] text-ink-muted font-medium text-right"></span>
@@ -393,33 +408,34 @@
                         <span class="w-2 h-2 rounded-full bg-gold-base"></span>
                         Director Review &amp; Comments
                     </span>
-                    <span class="text-[10px] text-ink-muted font-semibold">Comment on what needs adjustment or next steps</span>
+                    <span id="director-form-hint" class="text-[10px] text-ink-muted font-semibold">Leave a comment or flag it for follow-up</span>
                 </div>
 
                 <form id="inquiry-director-review-form" method="POST" action="" class="space-y-3">
                     @csrf
                     <div>
-                        <textarea id="director-comment-input" name="director_comments" rows="2" maxlength="5000"
-                            placeholder="Write review comments or notes on what's wrong / what needs adjustment before approval..."
+                        <textarea id="director-comment-input" name="director_comments" rows="2" maxlength="5000" required
+                            placeholder="Write your review: concerns, a suggested reschedule, missing details, or next steps..."
                             class="w-full px-3.5 py-2 bg-white border border-border-card rounded-lg text-xs text-ink-base focus:border-maroon-base focus:outline-none"></textarea>
                     </div>
 
                     <div class="flex flex-wrap items-center justify-end gap-2">
-                        <button type="submit" name="review_decision" value="rejected"
-                            class="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-all cursor-pointer">
-                            Request Revision / Flag Issue
+                        <button type="submit" id="director-flag-btn" name="review_decision" value="needs_revision"
+                            class="px-3.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-all cursor-pointer">
+                            Flag for Follow-up
                         </button>
-                        <button type="submit" name="review_decision" value="reviewed"
+                        <button type="submit" id="director-post-btn" name="review_decision" value="reviewed"
                             class="px-4 py-1.5 rounded-lg bg-maroon-base hover:bg-maroon-hover text-white text-xs font-bold transition-all shadow-2xs cursor-pointer border border-gold-base/30">
-                            Mark as Reviewed
+                            Post Comment
                         </button>
                     </div>
+                    <p id="director-post-hint" class="text-[10.5px] text-ink-muted text-right">Posting a comment marks the inquiry as Reviewed.</p>
                 </form>
             </div>
             @endif
 
             <!-- WORKFLOW STATUS & NOTES FORM -->
-            <form id="inquiry-update-form" method="POST" action="" class="pt-3 border-t border-border-card space-y-3">
+            <form id="inquiry-update-form" method="POST" action="" onsubmit="return confirmStatusChange(event)" class="pt-3 border-t border-border-card space-y-3">
                 @csrf
                 @method('PUT')
 
@@ -431,11 +447,12 @@
                 <!-- INQUIRY STATUS (badge for all roles, dropdown for Admin only) -->
                 <div class="grid grid-cols-1 gap-3">
                     <div>
-                        <div class="flex items-center gap-2 mb-1.5 min-h-[1.5rem]">
+                        <div class="flex flex-wrap items-center gap-2 mb-1.5 min-h-[1.5rem]">
                             <label for="modal-status-select" class="block text-xs font-bold uppercase tracking-wider text-ink-base">
                                 Inquiry Status
                             </label>
                             <span id="modal-status-badge"></span>
+                            <span id="modal-review-badge" class="hidden"></span>
                         </div>
                         @if ($canChangeStatus)
                         <select id="modal-status-select" name="status"
@@ -444,6 +461,9 @@
                             <option value="approved">Approved</option>
                             <option value="declined">Declined</option>
                         </select>
+                        <p id="modal-review-note" class="hidden mt-1.5 text-[11px] text-orange-700 leading-snug">
+                            The Director flagged this inquiry for follow-up. You can still approve or decline it.
+                        </p>
                         @else
                         <p class="text-[11px] text-ink-muted leading-snug">
                             Only the Admin can approve or decline an inquiry.
@@ -526,12 +546,42 @@ const STATUS_BADGES = {
     declined: { label: 'Declined', badge: 'bg-red-100 text-red-800 border-red-300',       dot: 'bg-red-600',   pulse: false },
 };
 
+// Director's review verdict, shown next to the status (never changes the inquiry status)
+const REVIEW_BADGES = {
+    reviewed:       { label: 'Director: Reviewed',       badge: 'bg-sky-100 text-sky-800 border-sky-300',          dot: 'bg-sky-500' },
+    needs_revision: { label: 'Director: Needs follow-up', badge: 'bg-orange-100 text-orange-800 border-orange-300', dot: 'bg-orange-500' },
+};
+
+function renderReviewBadge(reviewStatus, decided) {
+    const el = document.getElementById('modal-review-badge');
+    if (!el) return;
+
+    const rv = REVIEW_BADGES[reviewStatus];
+    el.textContent = '';
+    if (!rv) {
+        el.className = 'hidden';
+        return;
+    }
+
+    // After the Admin decides, the Director's mark becomes history: shown in gray
+    const badgeClass = decided ? 'bg-gray-100 text-gray-600 border-gray-300' : rv.badge;
+    const dotClass = decided ? 'bg-gray-400' : rv.dot;
+    const label = (decided && reviewStatus === 'needs_revision') ? 'Director: Flagged earlier' : rv.label;
+
+    el.className = 'inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ' + badgeClass;
+    const dot = document.createElement('span');
+    dot.className = 'w-1.5 h-1.5 rounded-full ' + dotClass;
+    const text = document.createElement('span');
+    text.textContent = label;
+    el.appendChild(dot);
+    el.appendChild(text);
+}
+
 function renderStatusBadge(rawStatus) {
     const el = document.getElementById('modal-status-badge');
     if (!el) return;
 
     let key = rawStatus || 'pending';
-    if (key === 'rejected') key = 'declined';
 
     const fallbackLabel = key.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
     const st = STATUS_BADGES[key] || {
@@ -563,6 +613,7 @@ function openInquiryById(id) {
 
 function openInquiryModal(inq) {
     currentInquiryId = inq.id;
+    window.currentInquiry = inq;
     document.getElementById('modal-inq-category').textContent = inq.inquiry_type ? inq.inquiry_type.replace('_', ' ').toUpperCase() : 'GENERAL';
     document.getElementById('modal-inq-subject').textContent = inq.subject || '';
     document.getElementById('modal-inq-name').textContent = inq.full_name || '';
@@ -571,11 +622,15 @@ function openInquiryModal(inq) {
     document.getElementById('modal-inq-phone').textContent = inq.contact_number || 'N/A';
     document.getElementById('modal-inq-message').textContent = inq.message || '';
 
-    let currentStatus = inq.status || 'pending';
-    if (currentStatus === 'rejected') {
-        currentStatus = 'declined';
-    }
+    const currentStatus = inq.status || 'pending';
     renderStatusBadge(currentStatus);
+    const isDecided = ['approved', 'declined'].includes(currentStatus);
+    renderReviewBadge(inq.review_status, isDecided);
+    // Admin only: remind them when the Director flagged a still-pending inquiry
+    const reviewNote = document.getElementById('modal-review-note');
+    if (reviewNote) {
+        reviewNote.classList.toggle('hidden', !(inq.review_status === 'needs_revision' && currentStatus === 'pending'));
+    }
     // Only the Admin has the dropdown; it starts empty until a decision (Approved / Declined) is made
     const statusSelect = document.getElementById('modal-status-select');
     if (statusSelect) {
@@ -679,9 +734,45 @@ function openInquiryModal(inq) {
         approvalBox.classList.add('hidden');
     }
 
+    // Director form: flagging only makes sense before the Admin decides; comments are always allowed
+    const decidedNow = ['approved', 'declined'].includes(inq.status);
+    const flaggedNow = inq.review_status === 'needs_revision' && !decidedNow;
     const directorInput = document.getElementById('director-comment-input');
     if (directorInput) {
-        directorInput.value = inq.director_comments || '';
+        if (!directorInput.dataset.defaultPlaceholder) {
+            directorInput.dataset.defaultPlaceholder = directorInput.placeholder;
+        }
+        // Before a decision the existing comment is edited in place; after it, new comments are added under it
+        directorInput.value = decidedNow ? '' : (inq.director_comments || '');
+        directorInput.placeholder = decidedNow
+            ? 'Add a comment for the record. It is added under the existing comments with today\'s date...'
+            : directorInput.dataset.defaultPlaceholder;
+    }
+    const flagBtn = document.getElementById('director-flag-btn');
+    if (flagBtn) flagBtn.classList.toggle('hidden', decidedNow);
+    const postBtn = document.getElementById('director-post-btn');
+    if (postBtn) {
+        if (decidedNow) {
+            postBtn.textContent = 'Add Comment';
+        } else if (flaggedNow) {
+            postBtn.textContent = 'Post Comment & Clear Flag';
+        } else {
+            postBtn.textContent = inq.director_comments ? 'Update Comment' : 'Post Comment';
+        }
+    }
+    const postHint = document.getElementById('director-post-hint');
+    if (postHint) {
+        if (decidedNow) {
+            postHint.textContent = 'The Admin already decided on this inquiry. Your comment is added to the record without changing anything.';
+        } else if (flaggedNow) {
+            postHint.textContent = 'Posting a comment clears the follow-up flag and marks the inquiry as Reviewed.';
+        } else {
+            postHint.textContent = 'Posting a comment marks the inquiry as Reviewed.';
+        }
+    }
+    const formHint = document.getElementById('director-form-hint');
+    if (formHint) {
+        formHint.textContent = decidedNow ? 'Leave a comment for the record' : 'Leave a comment or flag it for follow-up';
     }
 
     // Set action URLs
@@ -721,6 +812,54 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 });
+
+function escapeHtml(value) {
+    const div = document.createElement('div');
+    div.textContent = value == null ? '' : String(value);
+    return div.innerHTML;
+}
+
+// Admin: confirm before an official approval / decline email is sent to the client
+function confirmStatusChange(e) {
+    const select = document.getElementById('modal-status-select');
+    const inq = window.currentInquiry || {};
+
+    // Nothing to confirm: not the Admin, no decision picked, or the decision is unchanged
+    if (!select || !select.value || select.value === inq.status) {
+        return true;
+    }
+
+    e.preventDefault();
+    const form = e.target;
+    const approving = select.value === 'approved';
+    const flagged = inq.review_status === 'needs_revision' && inq.status === 'pending';
+    const alreadyDecided = ['approved', 'declined'].includes(inq.status);
+
+    let html = '<p style="margin:0 0 .6rem">An official email will be sent to <strong>' + escapeHtml(inq.email || 'the client') + '</strong>.</p>';
+    if (alreadyDecided) {
+        html += '<p style="margin:0 0 .6rem;color:#B45309"><strong>This inquiry was already ' + escapeHtml(inq.status) + '.</strong> The client will get a second email that changes the decision.</p>';
+    }
+    if (flagged) {
+        html += '<div style="text-align:left;font-size:.85rem;background:#FFF7ED;border:1px solid #FDBA74;border-radius:.5rem;padding:.6rem .75rem">'
+            + '<strong>The Director flagged this for follow-up:</strong><br>'
+            + '<em style="white-space:pre-line">' + escapeHtml(inq.director_comments || '') + '</em></div>';
+    }
+
+    Swal.fire({
+        title: approving ? 'Approve this inquiry?' : 'Decline this inquiry?',
+        html: html,
+        icon: (flagged || alreadyDecided) ? 'warning' : 'question',
+        showCancelButton: true,
+        confirmButtonColor: approving ? '#15803D' : '#B91C1C',
+        cancelButtonColor: '#6B7280',
+        confirmButtonText: approving ? 'Yes, approve and send email' : 'Yes, decline and send email'
+    }).then((result) => {
+        if (result.isConfirmed) {
+            form.submit();
+        }
+    });
+    return false;
+}
 
 // Confirm before deleting a posted comment (Director feedback or Staff note)
 function confirmDeleteComment(e, label) {

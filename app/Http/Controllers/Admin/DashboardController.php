@@ -25,7 +25,7 @@ class DashboardController extends Controller
         $reviewedEventsCount = Event::where('approval_status', 'reviewed')->count();
         $rejectedEventsCount = Event::where('approval_status', 'rejected')->count();
         $pendingInquiriesCount = Inquiry::where('status', 'pending')->count();
-        $needsRevisionInquiriesCount = Inquiry::whereIn('status', ['rejected', 'declined'])->count();
+        $needsRevisionInquiriesCount = Inquiry::where('review_status', 'needs_revision')->count();
 
         $recentInquiries = Inquiry::latest()->take(5)->get();
         $recentNewsList = News::latest('published_date')->take(3)->get(['id', 'title', 'category', 'is_featured', 'published_date']);

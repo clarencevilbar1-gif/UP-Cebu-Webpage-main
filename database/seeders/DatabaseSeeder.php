@@ -186,7 +186,7 @@ class DatabaseSeeder extends Seeder
                 'inquiry_type' => 'ip_protection',
                 'subject' => 'Invention Disclosure for AI-assisted AgriTech Sensor',
                 'message' => 'Good day TTBDO team. Our research group has finished testing our IoT humidity and soil acidity sensor. We would like to initiate prior art search and utility model filing.',
-                'status' => 'in_review',
+                'status' => 'pending',
                 'admin_notes' => 'Coordinated initial meeting with CS department lead.',
             ],
             [

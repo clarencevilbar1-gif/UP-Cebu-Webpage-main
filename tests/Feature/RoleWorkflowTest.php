@@ -200,7 +200,8 @@ class RoleWorkflowTest extends TestCase
 
         $this->assertDatabaseHas('inquiries', [
             'id'                => $inquiry->id,
-            'status'            => 'reviewed',
+            'status'            => 'pending',
+            'review_status'     => 'reviewed',
             'director_comments' => 'High commercialization value. Endorse to IP consultant.',
             'reviewed_by'       => $this->director->id,
         ]);
@@ -215,6 +216,186 @@ class RoleWorkflowTest extends TestCase
             'status'      => 'approved',
             'approved_by' => $this->admin->id,
         ]);
+    }
+
+    public function test_director_requesting_revision_does_not_change_inquiry_status(): void
+    {
+        $inquiry = Inquiry::create([
+            'full_name'   => 'Revision Case',
+            'affiliation' => 'Some Org',
+            'email'       => 'revision@test.ph',
+            'subject'     => 'Revision test',
+            'message'     => 'Message body.',
+            'status'      => 'pending',
+        ]);
+
+        $this->actingAs($this->director, 'admin');
+        $this->post(route('admin.inquiries.review', $inquiry->id), [
+            'director_comments' => 'Please clarify the requested visit schedule.',
+            'review_decision'   => 'needs_revision',
+        ])->assertRedirect();
+
+        // The verdict is recorded separately; the inquiry is still waiting for the Admin
+        $this->assertDatabaseHas('inquiries', [
+            'id'                => $inquiry->id,
+            'status'            => 'pending',
+            'review_status'     => 'needs_revision',
+            'director_comments' => 'Please clarify the requested visit schedule.',
+            'reviewed_by'       => $this->director->id,
+        ]);
+    }
+
+    public function test_admin_can_still_approve_inquiry_flagged_for_revision(): void
+    {
+        Mail::fake();
+
+        $inquiry = Inquiry::create([
+            'full_name'     => 'Flagged Case',
+            'affiliation'   => 'Flag Org',
+            'email'         => 'flagged@test.ph',
+            'subject'       => 'Flagged test',
+            'message'       => 'Message body.',
+            'status'        => 'pending',
+            'review_status' => 'needs_revision',
+        ]);
+
+        $this->actingAs($this->admin, 'admin');
+        $this->post(route('admin.inquiries.approve', $inquiry->id))->assertRedirect();
+
+        // The Admin's decision is saved and the Director's verdict stays on record
+        $this->assertDatabaseHas('inquiries', [
+            'id'            => $inquiry->id,
+            'status'        => 'approved',
+            'review_status' => 'needs_revision',
+        ]);
+        Mail::assertSent(InquiryApprovedMail::class);
+    }
+
+    public function test_director_can_comment_after_decision_without_changing_anything(): void
+    {
+        $inquiry = Inquiry::create([
+            'full_name'         => 'Decided Case',
+            'affiliation'       => 'Some Org',
+            'email'             => 'decided@test.ph',
+            'subject'           => 'Decided test',
+            'message'           => 'Message body.',
+            'status'            => 'approved',
+            'review_status'     => 'needs_revision',
+            'director_comments' => 'Original flag.',
+        ]);
+
+        $this->actingAs($this->director, 'admin');
+        $this->post(route('admin.inquiries.review', $inquiry->id), [
+            'director_comments' => 'Follow-up done, all clear.',
+            'review_decision'   => 'reviewed',
+        ])->assertRedirect();
+
+        // The decision and the earlier flag stay as they were
+        $this->assertDatabaseHas('inquiries', [
+            'id'            => $inquiry->id,
+            'status'        => 'approved',
+            'review_status' => 'needs_revision',
+        ]);
+
+        // After a decision the new comment is added under the old one, with a date, never replacing it
+        $comments = $inquiry->fresh()->director_comments;
+        $this->assertStringStartsWith('Original flag.', $comments);
+        $this->assertStringContainsString('Follow-up done, all clear.', $comments);
+        $this->assertMatchesRegularExpression('/\[[A-Za-z]{3} \d{2}, \d{4} .+\] Follow-up done, all clear\./', $comments);
+    }
+
+    public function test_director_cannot_flag_a_decided_inquiry(): void
+    {
+        $inquiry = Inquiry::create([
+            'full_name'         => 'Decided Case',
+            'affiliation'       => 'Some Org',
+            'email'             => 'decided2@test.ph',
+            'subject'           => 'Decided test 2',
+            'message'           => 'Message body.',
+            'status'            => 'declined',
+            'director_comments' => 'Old comment.',
+        ]);
+
+        $this->actingAs($this->director, 'admin');
+        $this->post(route('admin.inquiries.review', $inquiry->id), [
+            'director_comments' => 'Too late to flag.',
+            'review_decision'   => 'needs_revision',
+        ])->assertRedirect();
+
+        $fresh = $inquiry->fresh();
+        $this->assertNull($fresh->review_status);
+        $this->assertEquals('Old comment.', $fresh->director_comments);
+    }
+
+    public function test_posting_a_comment_clears_the_follow_up_flag_while_pending(): void
+    {
+        $inquiry = Inquiry::create([
+            'full_name'         => 'Flagged Case',
+            'affiliation'       => 'Some Org',
+            'email'             => 'flagged2@test.ph',
+            'subject'           => 'Flag cleared test',
+            'message'           => 'Message body.',
+            'status'            => 'pending',
+            'review_status'     => 'needs_revision',
+            'director_comments' => 'Please confirm the schedule.',
+        ]);
+
+        $this->actingAs($this->director, 'admin');
+        $this->post(route('admin.inquiries.review', $inquiry->id), [
+            'director_comments' => 'Client confirmed the schedule.',
+            'review_decision'   => 'reviewed',
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('inquiries', [
+            'id'            => $inquiry->id,
+            'status'        => 'pending',
+            'review_status' => 'reviewed',
+        ]);
+    }
+
+    public function test_director_review_requires_a_comment(): void
+    {
+        $inquiry = Inquiry::create([
+            'full_name'   => 'No Comment Case',
+            'affiliation' => 'Some Org',
+            'email'       => 'nocomment@test.ph',
+            'subject'     => 'Comment required test',
+            'message'     => 'Message body.',
+            'status'      => 'pending',
+        ]);
+
+        $this->actingAs($this->director, 'admin');
+        $this->post(route('admin.inquiries.review', $inquiry->id), [
+            'director_comments' => '',
+            'review_decision'   => 'reviewed',
+        ]);
+
+        $this->assertNull($inquiry->fresh()->review_status);
+    }
+
+    public function test_only_director_can_submit_inquiry_review(): void
+    {
+        $inquiry = Inquiry::create([
+            'full_name'   => 'Review Owner',
+            'affiliation' => 'Some Org',
+            'email'       => 'reviewowner@test.ph',
+            'subject'     => 'Review permission test',
+            'message'     => 'Message body.',
+            'status'      => 'pending',
+        ]);
+
+        foreach ([$this->staff, $this->admin] as $user) {
+            $this->actingAs($user, 'admin');
+            $this->post(route('admin.inquiries.review', $inquiry->id), [
+                'director_comments' => 'Not allowed.',
+                'review_decision'   => 'reviewed',
+            ])->assertRedirect();
+        }
+
+        $fresh = $inquiry->fresh();
+        $this->assertNull($fresh->review_status);
+        $this->assertNull($fresh->director_comments);
+        $this->assertEquals('pending', $fresh->status);
     }
 
     public function test_staff_can_update_notes_but_not_status(): void
@@ -341,7 +522,8 @@ class RoleWorkflowTest extends TestCase
             'email'             => 'feedback@test.ph',
             'subject'           => 'Feedback test',
             'message'           => 'Message body.',
-            'status'            => 'reviewed',
+            'status'            => 'pending',
+            'review_status'     => 'reviewed',
             'admin_notes'       => 'Staff note to keep.',
             'notes_by'          => $this->staff->id,
             'notes_at'          => now(),
@@ -490,7 +672,8 @@ class RoleWorkflowTest extends TestCase
             'email'             => 'inquirer@test.ph',
             'subject'           => 'Technology Transfer Inquiry',
             'message'           => 'Proposal message.',
-            'status'            => 'reviewed',
+            'status'            => 'pending',
+            'review_status'     => 'reviewed',
             'director_comments' => 'Director recommends faculty meeting.',
             'admin_notes'       => 'Staff has drafted response.',
             'reviewed_by'       => $this->director->id,
