@@ -13,6 +13,19 @@ services:
     networks:
       - up_cebu_network
 
+  scheduler:
+    image: ${COMPOSE_PROJECT_NAME}-app
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["php", "artisan", "schedule:work"]
+    depends_on:
+      - app
+    volumes:
+      - .:/var/www/html
+      - vendor_data:/var/www/html/vendor
+    networks:
+      - up_cebu_network
+
   # 2. Nginx Web Server Container (Accessible at http://localhost:8080)
   web:
     image: nginx:alpine

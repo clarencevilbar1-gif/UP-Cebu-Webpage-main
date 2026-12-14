@@ -588,18 +588,23 @@
     @include('partials.booking-modal')
 
     <!-- Main Application Scripts -->
-    <script src="{{ asset('script.js') }}"></script>
+    <script src="{{ asset('script.js') }}?v={{ filemtime(public_path('script.js')) }}"></script>
 
     <!-- SweetAlert2 Notifications & Session Handling -->
     <script>
     document.addEventListener('DOMContentLoaded', () => {
+        @if ($errors->any() && old('submission_token'))
+            openBookingModal();
+        @endif
         @if(session('submission_status') === 'success')
             Swal.fire({
                 title: 'Inquiry Received!',
-                text: "{{ session('submission_message') }}",
+                text: {{ Illuminate\Support\Js::from(session('submission_message')) }},
                 icon: 'success',
                 confirmButtonColor: '#7B1113',
-                confirmButtonText: 'Great, thanks!',
+                confirmButtonText: 'Done',
+                footer: '<a href="#contact" class="underline" id="receipt-office-contact">Office contact details</a>',
+                didOpen: () => document.getElementById('receipt-office-contact').addEventListener('click', () => Swal.close()),
                 customClass: { popup: 'font-sans rounded-2xl shadow-xl' }
             });
         @elseif(session('submission_status') === 'error')

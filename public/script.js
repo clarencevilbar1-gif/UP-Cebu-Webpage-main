@@ -895,9 +895,12 @@ if (articleModalShareBtn) {
 const bookingModal = document.getElementById("booking-modal");
 const bookingModalClose = document.getElementById("booking-modal-close");
 
+let bookingOpener;
+
 function openBookingModal(defaultCategory = null) {
     if (!bookingModal) return;
 
+    bookingOpener = document.activeElement;
     if (defaultCategory) {
         const catSelect = bookingModal.querySelector('select[name="inquiry_type"]');
         if (catSelect) {
@@ -914,14 +917,15 @@ function openBookingModal(defaultCategory = null) {
     }
     document.body.style.overflow = "hidden";
 
-    const firstInput = bookingModal.querySelector('input[name="full_name"]');
+    const firstInput = bookingModal.querySelector('[role="alert"]') || bookingModal.querySelector('input[name="full_name"]');
     if (firstInput) {
-        setTimeout(() => firstInput.focus(), 150);
+        firstInput.focus();
     }
 }
 
 function closeBookingModal() {
     if (!bookingModal) return;
+    bookingOpener?.focus();
     bookingModal.classList.remove("is-open");
     bookingModal.classList.add("opacity-0", "pointer-events-none");
     const dialogCard = bookingModal.querySelector(".booking-dialog-card");

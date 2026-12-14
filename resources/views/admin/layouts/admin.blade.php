@@ -78,6 +78,7 @@
         .swal2-title { font-family: var(--font-heading) !important; }
         .swal2-html-container { font-family: var(--font-sans) !important; }
     </style>
+    <link rel="stylesheet" href="{{ asset('inquiry-conversation.css') }}?v={{ filemtime(public_path('inquiry-conversation.css')) }}">
     @stack('styles')
 </head>
 <body class="bg-cream-bg text-ink-base min-h-screen flex flex-col antialiased">
@@ -101,6 +102,9 @@
 
                 <!-- Admin Profile & Quick Links -->
                 <div class="flex items-center gap-3">
+                    @if(auth('admin')->user()?->isAdminRole())
+                    <a href="{{ route('admin.mail-sender.edit') }}" aria-label="Email sender settings" title="Email sender settings" class="rounded-lg bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20">&#9881;<span class="sr-only"> Email sender settings</span></a>
+                    @endif
                     <a href="{{ route('home') }}" target="_blank"
                         class="hidden md:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm font-semibold transition-colors">
                         <span>View Website</span>
@@ -111,7 +115,7 @@
 
                     @auth('admin')
                     <!-- In-System Feedback Notifications Bell & Dropdown -->
-                    <div class="relative" id="notifications-dropdown-container">
+                    <div class="relative flex items-center" id="notifications-dropdown-container">
                         <button type="button" id="notif-bell-btn" onclick="toggleNotificationsDropdown()"
                             class="relative p-2 rounded-xl text-white/90 hover:text-white hover:bg-white/10 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-gold-base/50"
                             title="Feedback & System Notifications" aria-label="Notifications" aria-expanded="false">
@@ -127,7 +131,7 @@
 
                         <!-- Notification Dropdown Panel -->
                         <div id="notifications-dropdown"
-                            class="hidden absolute right-0 mt-2 w-80 sm:w-96 bg-white text-ink-base rounded-2xl shadow-2xl border border-border-card z-50 overflow-hidden transform opacity-0 scale-95 transition-all duration-200 origin-top-right">
+                            class="hidden absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white text-ink-base rounded-2xl shadow-2xl border border-border-card z-50 overflow-hidden transform opacity-0 scale-95 transition-all duration-200 origin-top-right">
                             
                             <!-- Dropdown Header -->
                             <div class="p-3.5 sm:p-4 border-b border-border-card bg-cream-soft flex items-center justify-between">
@@ -148,6 +152,10 @@
                             </div>
 
                             <!-- Notification Items List -->
+                            <a id="unread-reply-link" href="{{ route('admin.notifications.index', ['filter' => 'replies']) }}"
+                               class="{{ $unread_inquiry_replies ? 'flex' : 'hidden' }} items-center justify-between px-4 py-2.5 border-b border-border-card text-sm font-semibold text-maroon-base hover:bg-cream-soft">
+                                Unread visitor replies <span id="unread-reply-count" class="rounded-full bg-maroon-base/10 px-2">{{ $unread_inquiry_replies }}</span>
+                            </a>
                             <div id="notif-dropdown-list" class="max-h-80 overflow-y-auto divide-y divide-border-card/60 text-xs scrollbar-thin">
                                 @if(isset($recent_notifications) && $recent_notifications->count() > 0)
                                     @foreach($recent_notifications as $notif)
@@ -159,7 +167,7 @@
                                         @endphp
                                         <div id="notif-item-{{ $notif->id }}"
                                             class="p-3.5 transition-colors {{ $isItemUnread ? 'bg-amber-50/60 border-l-4 border-l-gold-base' : 'bg-white hover:bg-cream-soft/50' }} flex items-start justify-between gap-3">
-                                            <a href="{{ $notifActionUrl }}" onclick="markNotificationAsRead('{{ $notif->id }}', false)" class="flex-1 block group">
+                                            <form action="{{ route('admin.notifications.open', $notif->id) }}" method="post" class="flex-1 min-w-0">@csrf<button class="text-left w-full group">
                                                 <div class="flex items-center gap-1.5 mb-1">
                                                     <span class="w-2 h-2 rounded-full {{ $isItemUnread ? 'bg-gold-base animate-ping' : 'bg-stone-300' }}"></span>
                                                     <span class="font-bold text-ink-base group-hover:text-maroon-base transition-colors line-clamp-1">
@@ -173,7 +181,7 @@
                                                     <span>From: <strong class="text-ink-base">{{ $notifData['reviewer_name'] ?? 'Director' }}</strong></span>
                                                     <span>{{ $notif->created_at?->diffForHumans() }}</span>
                                                 </div>
-                                            </a>
+                                            </button></form>
 
                                             @if($isItemUnread)
                                             <button type="button" onclick="markNotificationAsRead('{{ $notif->id }}', true)"
@@ -290,6 +298,69 @@
 
     <!-- Main Content Body -->
     <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        @if(auth('admin')->user()?->isStaff() || auth('admin')->user()?->isAdminRole())
+        @php($decisionCount = auth('admin')->user()->unreadNotifications()->where('data->type_label', 'Admin decision')->count())
+        @if(request()->routeIs('admin.dashboard'))
+        <div id="decision-follow-ups" aria-live="polite">@include('partials.decision-follow-ups', $decisions)</div>
+        @endif
+        @unless(request()->routeIs('admin.dashboard', 'admin.notifications.index'))
+        <div aria-live="polite">
+            <a id="decision-notice" href="{{ route('admin.notifications.index', ['filter' => 'decisions']) }}"
+               class="{{ $decisionCount ? 'flex' : 'hidden' }} decision-review-strip">
+                <span class="decision-summary-label">@include('partials.decision-bell', ['unread' => true])
+                    <span>Admin decisions to review <strong class="decision-review-count">{{ $decisionCount }}</strong></span>
+                </span>
+                <span class="decision-review-action">Review @include('partials.action-arrow')</span>
+            </a>
+        </div>
+        @endunless
+        @unless(request()->routeIs('admin.notifications.index'))
+        <script>
+            (() => {
+                const notice = document.getElementById('decision-notice');
+                const panel = document.getElementById('decision-follow-ups');
+                let lastPanel = panel?.innerHTML;
+                let loading = false;
+                async function refresh() {
+                    if (document.hidden || loading) return;
+                    loading = true;
+                    try {
+                        const url = new URL("{{ route('admin.notifications.unread-count', ['decisions' => 1], false) }}", location.origin);
+                        if (panel) url.searchParams.set('dashboard', '1');
+                        const response = await fetch(url, {headers: {Accept: 'application/json'}});
+                        if (!response.ok) return;
+                        const {count, followUps, unreadReplies, totalUnread} = await response.json();
+                        updateReplyCount(unreadReplies);
+                        updateNotificationCounters(totalUnread);
+                        if (panel && typeof followUps === 'string' && followUps !== lastPanel && !panel.contains(document.activeElement)) {
+                            const expanded = panel.querySelector('details')?.open;
+                            panel.innerHTML = followUps;
+                            const details = panel.querySelector('details');
+                            if (details && expanded !== undefined) details.open = expanded;
+                            lastPanel = followUps;
+                        }
+                        if (notice && count !== Number(notice.querySelector('.decision-review-count').textContent)) {
+                            notice.querySelector('.decision-review-count').textContent = count;
+                            notice.classList.toggle('hidden', count === 0);
+                            notice.classList.toggle('flex', count > 0);
+                        }
+                    } catch { /* Retry on the next refresh. */ }
+                    finally { loading = false; }
+                }
+                setInterval(refresh, 15000);
+                document.addEventListener('visibilitychange', refresh);
+            })();
+        </script>
+        <a id="visitor-reply-notice" href="{{ route('admin.notifications.index', ['filter' => 'replies']) }}"
+           class="{{ $unread_inquiry_replies ? 'flex' : 'hidden' }} mb-3 items-center justify-between gap-2 rounded-xl px-3 sm:px-4 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-maroon-base">
+            <span class="flex items-center gap-2 font-bold"><span id="visitor-reply-total">{{ $unread_inquiry_replies }}</span>
+                <span id="visitor-reply-label">unread visitor {{ Str::plural('reply', $unread_inquiry_replies) }}</span></span>
+            <span class="notice-action inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-2.5 py-0.5 font-bold">
+                View replies @include('partials.action-arrow')
+            </span>
+        </a>
+        @endunless
+        @endif
         @yield('content')
     </main>
 
@@ -401,6 +472,21 @@
         }
     }
 
+    function updateReplyCount(count) {
+        const link = document.getElementById('unread-reply-link');
+        if (!link) return;
+        link.classList.toggle('hidden', !count);
+        link.classList.toggle('flex', Boolean(count));
+        document.getElementById('unread-reply-count').textContent = count;
+        const notice = document.getElementById('visitor-reply-notice');
+        if (notice) {
+            notice.classList.toggle('hidden', !count);
+            notice.classList.toggle('flex', Boolean(count));
+            document.getElementById('visitor-reply-total').textContent = count;
+            document.getElementById('visitor-reply-label').textContent = count === 1 ? 'unread visitor reply' : 'unread visitor replies';
+        }
+    }
+
     async function markNotificationAsRead(id, preventRedirect = false) {
         try {
             const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
@@ -415,6 +501,7 @@
             if (res.ok) {
                 const data = await res.json();
                 updateNotificationCounters(data.count);
+                updateReplyCount(data.unreadReplies);
                 const item = document.getElementById(`notif-item-${id}`);
                 if (item) {
                     item.classList.remove('bg-amber-50/60', 'border-l-4', 'border-l-gold-base');
@@ -427,6 +514,8 @@
                     const btn = item.querySelector('button[title="Mark as read"]');
                     if (btn) btn.remove();
                 }
+                if (document.getElementById('notification-inbox')) window.location.reload();
+                return true;
             }
         } catch (e) {
             console.error('Error marking notification read:', e);
@@ -445,7 +534,10 @@
                 }
             });
             if (res.ok) {
-                updateNotificationCounters(0);
+                const data = await res.json();
+                updateNotificationCounters(data.count);
+                updateReplyCount(data.unreadReplies);
+                if (document.getElementById('notification-inbox')) window.location.reload();
                 const list = document.getElementById('notif-dropdown-list');
                 if (list) {
                     list.querySelectorAll('[id^="notif-item-"]').forEach(item => {

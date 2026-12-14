@@ -18,7 +18,7 @@
         </p>
     </div>
     <div class="flex items-center gap-2 self-start sm:self-auto">
-        @if($isEdit && $event->slug)
+        @if($isEdit && $event->slug && $event->approval_status === 'approved')
         <a href="{{ route('events.show', $event->slug) }}" target="_blank"
             class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gold-light border border-gold-base/40 text-xs font-bold text-gold-deep hover:bg-gold-base hover:text-maroon-dark transition-all">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -121,16 +121,20 @@
         </div>
 
         <div>
-            <label for="status" class="block text-xs font-bold uppercase tracking-wider text-ink-base mb-1.5">
-                Status <span class="text-maroon-base">*</span>
-            </label>
-            <select id="status" name="status" required
-                class="w-full px-3.5 py-2.5 bg-cream-soft border border-border-card rounded-xl text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none transition-colors font-medium">
-                @php $st = old('status', $event->status); @endphp
-                <option value="upcoming" {{ $st === 'upcoming' ? 'selected' : '' }}>Upcoming</option>
-                <option value="completed" {{ $st === 'completed' ? 'selected' : '' }}>Completed / Past</option>
-                <option value="cancelled" {{ $st === 'cancelled' ? 'selected' : '' }}>Cancelled</option>
+            @if ($isEdit)
+            <label for="status" class="block text-xs font-bold uppercase mb-1.5">Event outcome</label>
+            <select id="status" name="status" class="w-full p-2.5 rounded-xl border border-border-card">
+                <option value="upcoming" @selected(old('status', $event->status) === 'upcoming')>Follow scheduled dates</option>
+                <option value="completed" @selected(old('status', $event->status) === 'completed')>Confirmed completed</option>
+                <option value="cancelled" @selected(old('status', $event->status) === 'cancelled')>Cancelled</option>
             </select>
+            @else
+            <label class="flex items-center gap-2 text-xs font-bold">
+                <input type="checkbox" name="historical" value="1" @checked(old('historical'))>
+                Record a past event
+            </label>
+            <p class="text-xs text-ink-muted mt-1">Check this to confirm the event took place. Its final date must be today or earlier.</p>
+            @endif
         </div>
     </div>
 
@@ -147,7 +151,7 @@
                 </p>
             </div>
             @php
-                $appStatus = old('approval_status', $event->approval_status ?? 'approved');
+                $appStatus = $event->approval_status ?? 'pending_approval';
                 $appBadge = match($appStatus) {
                     'approved' => 'bg-green-100 text-green-800 border-green-300',
                     'reviewed' => 'bg-gold-light text-maroon-dark border-gold-base/50 font-bold',
@@ -157,7 +161,7 @@
             @endphp
             <div class="flex items-center gap-2">
                 <span class="text-[10.5px] uppercase font-extrabold px-3 py-1 rounded-full border {{ $appBadge }}">
-                    Published (Live)
+                    {{ $isEdit ? ($appStatus === 'approved' ? 'Published (Live)' : ucfirst(str_replace('_', ' ', $appStatus))) : 'Unpublished' }}
                 </span>
             </div>
         </div>
@@ -179,17 +183,6 @@
         </div>
         @endif
 
-        {{-- Administrator can update or clear Director feedback notes once addressed --}}
-        @if (Auth::guard('admin')->user()?->isAdminRole() && $isEdit)
-        <div>
-            <label for="director_comments" class="block text-xs font-bold uppercase tracking-wider text-ink-base mb-1.5">
-                Director Feedback Notes (Admin can edit or clear once corrections are completed)
-            </label>
-            <textarea id="director_comments" name="director_comments" rows="2"
-                placeholder="Leave notes or clear when all corrections are completed..."
-                class="w-full px-3.5 py-2 bg-white border border-border-card rounded-xl text-xs sm:text-sm text-ink-base focus:border-maroon-base focus:outline-none transition-colors">{{ old('director_comments', $event->director_comments) }}</textarea>
-        </div>
-        @endif
     </div>
 
     <!-- Row 3: View Details Toggle & Short Information -->
@@ -290,16 +283,16 @@
             Cancel
         </a>
 
-        @if (!$isEdit)
+        @if (!$isEdit && auth('admin')->user()->isAdminRole())
         <button type="submit" name="save_and_add_details" value="1"
             class="px-5 py-2.5 rounded-xl bg-maroon-base hover:bg-maroon-dark text-white text-xs sm:text-sm font-bold shadow-xs transition-all cursor-pointer">
-            Save &amp; Add Daily Details
+            Publish &amp; Add Daily Details
         </button>
         @endif
 
         <button type="submit"
             class="px-6 py-2.5 rounded-xl bg-green-base hover:bg-green-hover text-white text-xs sm:text-sm font-bold shadow-xs transition-all cursor-pointer">
-            {{ $isEdit ? 'Save Activity Changes' : 'Save Activity' }}
+            {{ $isEdit ? 'Save Activity Changes' : (auth('admin')->user()->isAdminRole() ? 'Publish Event' : 'Submit for Approval') }}
         </button>
     </div>
 </form>

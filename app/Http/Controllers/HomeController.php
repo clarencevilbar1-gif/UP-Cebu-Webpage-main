@@ -42,21 +42,12 @@ class HomeController extends Controller
             });
 
         // All non-cancelled, approved events with eager-loaded relations
-        $calendarEventsRaw = Event::where('status', '!=', 'cancelled')
-            ->where(function ($q) {
-                $q->where('approval_status', 'approved')
-                  ->orWhereNull('approval_status');
-            })
-            ->with([
-                'relatedNews' => fn ($q) => $q->select('id', 'slug', 'title', 'is_published'),
-                'logs',
-            ])
+        $calendarEventsRaw = Event::published()->where('status', '!=', 'cancelled')
             ->orderBy('event_date', 'asc')
             ->get();
 
         // Pre-compute a plain array for the JS calendar (avoids Blade @json parser issues)
         $calendarEventsData = $calendarEventsRaw->map(function ($e) {
-            $hasLogs  = $e->logs->isNotEmpty();
             $showView = (bool) $e->enable_view_link;
             $eventUrl = route('events.show', $e->slug);
 
@@ -75,10 +66,9 @@ class HomeController extends Controller
                 'badge_label'          => (!empty($e->badge_label) && !in_array(strtolower(trim($e->badge_label)), ['upcoming', 'completed', 'cancelled', 'past', strtolower(trim($e->status ?? '')), strtolower(trim($e->category ?? ''))])) ? $e->badge_label : null,
                 'summary'              => $e->summary,
                 'image_url'            => $e->image_url ? asset($e->image_url) : null,
-                'status'               => $e->status,
+                'status'               => $e->schedule_status,
                 'show_view'            => $showView,
                 'event_url'            => $eventUrl,
-                'has_logs'             => $hasLogs,
             ];
         })->values()->toArray();
 
@@ -99,17 +89,12 @@ class HomeController extends Controller
      */
     public function eventDetail(string $slug): View
     {
-        $event = Event::where('slug', $slug)
+        $event = Event::published()->where('slug', $slug)
             ->with([
                 'logs',
-                'relatedNews' => fn ($q) => $q->select('id', 'slug', 'title', 'is_published'),
+                'relatedNews' => fn ($q) => $q->published()->select('id', 'slug', 'title', 'is_published'),
             ])
             ->firstOrFail();
-
-        // If not approved, only authenticated staff/admin/director can preview
-        if ($event->approval_status && $event->approval_status !== 'approved' && !auth()->guard('admin')->check()) {
-            abort(404);
-        }
 
         $siteSettings = SiteSetting::getAllAsKeyValue();
 
@@ -143,11 +128,7 @@ class HomeController extends Controller
                 ];
             });
 
-        $events = Event::where('status', '!=', 'cancelled')
-            ->where(function ($q) {
-                $q->where('approval_status', 'approved')
-                  ->orWhereNull('approval_status');
-            })
+        $events = Event::published()->where('status', '!=', 'cancelled')
             ->when($q, function ($query, $q) {
                 $query->where(function ($sub) use ($q) {
                     $sub->where('title', 'like', "%{$q}%")
@@ -177,7 +158,7 @@ class HomeController extends Controller
 
     public function article(string $slug): JsonResponse
     {
-        $news = News::where('slug', $slug)->firstOrFail();
+        $news = News::published()->where('slug', $slug)->firstOrFail();
         return response()->json($news);
     }
 }

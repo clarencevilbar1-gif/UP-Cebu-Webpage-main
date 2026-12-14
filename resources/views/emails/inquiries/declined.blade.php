@@ -14,7 +14,7 @@
 
 <!-- Greeting & Empathetic Message -->
 <h1 style="margin: 0 0 14px 0; font-size: 22px; font-weight: 800; color: #4D0A0C; line-height: 1.3;">
-    Hello! {{ $organizationName }}
+    Dear {{ $inquiry->full_name }},
 </h1>
 
 <p style="font-size: 15px; line-height: 1.6; color: #26231F; margin: 0 0 16px 0;">

@@ -114,7 +114,9 @@ class ActivitiesCalendarTest extends TestCase
     {
         $admin = Admin::where('email', 'admin@gmail.com')->first();
 
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-09'));
         $response = $this->actingAs($admin, 'admin')->post('/admin/events', [
+            'historical' => 1,
             'title'            => 'SKSU Simple Visit',
             'category'         => 'Activity',
             'event_date'       => '2026-09-25',
@@ -155,6 +157,11 @@ class ActivitiesCalendarTest extends TestCase
             'description' => 'Welcome and introductory keynotes.',
         ]);
         $addResponse->assertSessionHasNoErrors();
+        $this->put(route('admin.events.update', $event), [
+            'title' => $event->title, 'category' => $event->category, 'event_date' => '2026-10-11',
+        ])->assertSessionHasErrors('event_date');
+        $this->assertSame('2026-10-10', $event->fresh()->event_date->toDateString());
+
         $this->assertDatabaseHas('event_logs', [
             'event_id' => $event->id,
             'title'    => 'Day 1 Opening',
@@ -220,7 +227,9 @@ class ActivitiesCalendarTest extends TestCase
         $coverFile = UploadedFile::fake()->image('event_banner.jpg', 800, 600);
 
         // 1. Create event with uploaded cover image
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-09'));
         $createResponse = $this->actingAs($admin, 'admin')->post('/admin/events', [
+            'historical' => 1,
             'title'            => 'Robotics Bootcamp 2026',
             'category'         => 'Workshop',
             'event_date'       => '2026-11-01',

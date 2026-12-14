@@ -16,6 +16,7 @@
             Schedule summits, IP clinics, pitch demos, and mentorship masterclasses.
         </p>
     </div>
+    @if (auth('admin')->user()->canEdit())
     <a href="{{ route('admin.events.create') }}"
         class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-green-base hover:bg-green-hover text-white text-xs sm:text-sm font-bold shadow-xs transition-all w-full sm:w-auto shrink-0">
         <svg class="w-4 h-4 text-gold-light" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5">
@@ -23,6 +24,7 @@
         </svg>
         <span>Schedule New Event</span>
     </a>
+    @endif
 </div>
 
 {{-- ══════════════════════════════════════════════════════════
@@ -91,6 +93,12 @@
             <button data-acal-filter="upcoming" type="button"
                 class="acal-filter inline-flex items-center justify-center px-2 py-1.5 rounded-lg text-[10.5px] font-bold border cursor-pointer transition-all
                        bg-white text-ink-muted border-border-card hover:bg-green-base hover:text-white hover:border-green-base">Upcoming</button>
+            <button data-acal-filter="ongoing" type="button"
+                class="acal-filter inline-flex items-center justify-center px-2 py-1.5 rounded-lg text-[10.5px] font-bold border cursor-pointer transition-all
+                       bg-white text-ink-muted border-border-card hover:bg-gray-500 hover:text-white hover:border-gray-500">Ongoing</button>
+            <button data-acal-filter="past" type="button"
+                class="acal-filter inline-flex items-center justify-center px-2 py-1.5 rounded-lg text-[10.5px] font-bold border cursor-pointer transition-all
+                       bg-white text-ink-muted border-border-card hover:bg-gray-500 hover:text-white hover:border-gray-500">Past</button>
             <button data-acal-filter="completed" type="button"
                 class="acal-filter inline-flex items-center justify-center px-2 py-1.5 rounded-lg text-[10.5px] font-bold border cursor-pointer transition-all
                        bg-white text-ink-muted border-border-card hover:bg-gray-500 hover:text-white hover:border-gray-500">Completed</button>
@@ -160,7 +168,9 @@
                        focus:bg-white focus:border-maroon-base focus:outline-none transition-colors font-medium">
                 <option value="">All Statuses</option>
                 <option value="upcoming"  {{ request('status') === 'upcoming'  ? 'selected' : '' }}>Upcoming</option>
-                <option value="completed" {{ request('status') === 'completed' ? 'selected' : '' }}>Completed / Past</option>
+                <option value="ongoing" {{ request('status') === 'ongoing' ? 'selected' : '' }}>Ongoing</option>
+                <option value="past" {{ request('status') === 'past' ? 'selected' : '' }}>Past</option>
+                <option value="completed" {{ request('status') === 'completed' ? 'selected' : '' }}>Completed</option>
                 <option value="cancelled" {{ request('status') === 'cancelled' ? 'selected' : '' }}>Cancelled</option>
             </select>
             <button type="submit"
@@ -209,14 +219,7 @@
                         <td class="py-4 px-4 whitespace-nowrap">
                             <span class="font-semibold text-ink-base block">{{ $event->formatted_date_range }}</span>
                             <span class="text-[10px] text-ink-muted block">{{ $event->venue }}</span>
-                            @if($event->countdown)
-                            <div class="mt-1">
-                                <span class="inline-flex items-center gap-1 text-[9px] font-bold px-2 py-0.5 rounded-full border {{ $event->countdown['badge'] }}" title="{{ $event->countdown['subtext'] }}">
-                                    <span class="w-1.5 h-1.5 rounded-full {{ $event->countdown['dot'] }}"></span>
-                                    <span>{{ $event->countdown['label'] }}</span>
-                                </span>
-                            </div>
-                            @endif
+                            <span class="text-xs font-bold">{{ ucfirst($event->schedule_status) }}</span>
                         </td>
                         <td class="py-4 px-4 text-center whitespace-nowrap">
                             @if($event->logs_count > 0)
@@ -228,7 +231,7 @@
                             @endif
                         </td>
                         <td class="py-4 px-4 text-center whitespace-nowrap">
-                            @if($event->enable_view_link)
+                            @if($event->enable_view_link && $event->approval_status === 'approved')
                             <a href="{{ route('events.show', $event->slug) }}" target="_blank"
                                 class="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-green-100 text-green-800 hover:bg-green-200 transition-colors">
                                 <span>Enabled &rarr;</span>
@@ -240,8 +243,8 @@
                             @endif
                         </td>
                         <td class="py-4 px-4 whitespace-nowrap">
-                            <span class="text-[10px] uppercase font-extrabold px-2.5 py-1 rounded-full border bg-green-100 text-green-800 border-green-300">
-                                Published (Live)
+                            <span class="text-[10px] uppercase font-extrabold px-2.5 py-1 rounded-full border {{ $event->approval_status === 'approved' ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800' }}">
+                                {{ $event->approval_status === 'approved' ? 'Published (Live)' : ucfirst(str_replace('_', ' ', $event->approval_status)) }}
                             </span>
                             @if ($event->director_comments)
                             <button type="button" onclick="openEventReviewById({{ $event->id }})"
@@ -252,7 +255,7 @@
                         </td>
                         <td class="py-4 px-4 sm:px-6 text-right whitespace-nowrap">
                             <div class="flex items-center justify-end gap-1.5">
-                                @if (Auth::guard('admin')->user()?->canReview())
+                                @if (Auth::guard('admin')->user()?->isDirector())
                                 <button type="button" onclick="openEventReviewById({{ $event->id }})"
                                     class="px-2.5 py-1.5 rounded-lg bg-maroon-base hover:bg-maroon-hover text-white text-xs font-bold transition-all shadow-xs cursor-pointer border border-maroon-dark/20" title="Director Review & Feedback">
                                     Feedback
@@ -264,7 +267,13 @@
                                 </button>
                                 @endif
 
-                                @if (Auth::guard('admin')->user()?->canEdit())
+                                @if (Auth::guard('admin')->user()?->isAdminRole())
+                                @if ($event->approval_status !== 'approved')
+                                <form method="POST" action="{{ route('admin.events.approve', $event) }}">
+                                    @csrf
+                                    <button class="px-3 py-1.5 rounded-lg bg-green-base text-white text-xs font-bold">Approve &amp; Publish</button>
+                                </form>
+                                @endif
                                 <a href="{{ route('admin.events.edit', $event->id) }}"
                                     class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cream-soft hover:bg-maroon-base hover:text-white text-ink-base transition-colors text-xs font-semibold" title="Edit Event & Details">
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -362,8 +371,8 @@
                 <p id="ev-modal-comments-text" class="text-ink-base text-xs leading-relaxed whitespace-pre-wrap pl-5"></p>
             </div>
 
-            <!-- Reviewer Form (Director/Admin only) -->
-            <form id="ev-review-form" method="POST" action="" class="space-y-3 pt-2 border-t border-border-card {{ Auth::guard('admin')->user()?->canReview() ? '' : 'hidden' }}">
+            @if (auth('admin')->user()->isDirector())
+            <form id="ev-review-form" method="POST" action="" class="space-y-3 pt-2 border-t border-border-card">
                 @csrf
                 <div>
                     <label class="block text-xs font-bold text-ink-base mb-1">
@@ -386,8 +395,9 @@
                     </div>
                 </div>
             </form>
+            @endif
 
-            @if (!Auth::guard('admin')->user()?->canReview())
+            @if (Auth::guard('admin')->user()?->isAdminRole())
             <div id="ev-staff-action-box" class="flex items-center justify-between pt-3 border-t border-border-card">
                 <button type="button" onclick="closeEventReviewModal()" class="px-4 py-2 rounded-lg border border-border-card text-ink-muted hover:bg-cream-soft font-semibold text-xs cursor-pointer">
                     Close
@@ -411,17 +421,18 @@
     'use strict';
 
     // ── Permissions ──────────────────────────────────────────────────────────
-    const CAN_EDIT    = {{ Auth::guard('admin')->user()?->canEdit() ? 'true' : 'false' }};
-    const CAN_REVIEW  = {{ Auth::guard('admin')->user()?->canReview() ? 'true' : 'false' }};
+    const CAN_EDIT    = {{ Auth::guard('admin')->user()?->isAdminRole() ? 'true' : 'false' }};
+    const CAN_REVIEW  = {{ Auth::guard('admin')->user()?->isDirector() ? 'true' : 'false' }};
     const CAN_DELETE  = {{ Auth::guard('admin')->user()?->canDelete() ? 'true' : 'false' }};
 
     // ── Data ─────────────────────────────────────────────────────────────────
     const ALL_EVENTS = @json($calendarData);
     const CSRF       = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
+    const unpublishedEvents = @json($unpublishedReviewData);
     const MONTHS     = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
     // ── State ────────────────────────────────────────────────────────────────
-    const now      = new Date();
+    const now = new Date("{{ today()->toDateString() }}T00:00:00");
     let curYear    = now.getFullYear();
     let curMonth   = now.getMonth();
     let calFilter  = 'all';
@@ -443,15 +454,13 @@
 
     function eventsOnDate(dateStr) {
         return ALL_EVENTS.filter(e => {
-            if (!e.event_date || e.event_date !== dateStr) return false;
-            if (calFilter === 'upcoming')  return e.status === 'upcoming';
-            if (calFilter === 'completed') return e.status === 'completed';
-            if (calFilter === 'cancelled') return e.status === 'cancelled';
-            return true;
+            if (!e.event_date || dateStr < e.event_date || dateStr > (e.end_date || e.event_date)) return false;
+            return calFilter === 'all' || e.status === calFilter;
         });
     }
 
     const STATUS_CLASSES = {
+        ongoing: { pill: 'bg-blue-100 text-blue-800 border-blue-300', badge: 'bg-blue-100 text-blue-800', dot: 'bg-blue-500' },
         upcoming:  { pill: 'bg-green-base/10 text-green-base border-green-base/30 hover:bg-green-base hover:text-white',  badge: 'bg-green-100 text-green-800', dot: 'bg-emerald-600' },
         completed: { pill: 'bg-gray-100 text-gray-500 border-gray-200 hover:bg-gray-500 hover:text-white',                badge: 'bg-gray-100 text-gray-600', dot: 'bg-gray-400' },
         cancelled: { pill: 'bg-red-50 text-red-500 border-red-200 hover:bg-red-500 hover:text-white',                     badge: 'bg-red-100 text-red-800', dot: 'bg-red-500' },
@@ -471,7 +480,7 @@
         // Leading blanks
         for (let i = 0; i < firstDay; i++) {
             const b = document.createElement('div');
-            b.className = 'min-h-[52px] sm:min-h-[72px] border-b border-r border-border-card/40 bg-cream-soft/30';
+            b.className = 'h-20 sm:h-24 min-w-0 border-b border-r border-border-card/40 bg-cream-soft/30';
             grid.appendChild(b);
         }
 
@@ -483,7 +492,7 @@
 
             const cell = document.createElement('div');
             cell.className = [
-                'min-h-[52px] sm:min-h-[72px] p-1 border-b flex flex-col gap-0.5 transition-colors relative',
+                'h-20 sm:h-24 min-w-0 p-1 border-b flex flex-col gap-0.5 transition-colors relative',
                 isLast ? '' : 'border-r',
                 'border-border-card/40',
                 isToday ? 'bg-maroon-base/[0.06]' : 'bg-white hover:bg-cream-soft/50',
@@ -526,8 +535,8 @@
                 const mobContainer = document.createElement('div');
                 mobContainer.className = 'sm:hidden flex flex-col gap-0.5 w-full mt-0.5 overflow-hidden';
 
-                const maxMobile = 2;
-                evs.slice(0, maxMobile).forEach(ev => {
+                const previewLimit = 2;
+                evs.slice(0, previewLimit).forEach(ev => {
                     const sc = STATUS_CLASSES[ev.status] || STATUS_CLASSES.completed;
                     const mobPill = document.createElement('div');
                     mobPill.className = `flex items-center gap-0.5 w-full min-w-0 px-1 py-0.5 rounded text-[8px] font-bold ${sc.pill} leading-none overflow-hidden`;
@@ -538,19 +547,13 @@
                     mobContainer.appendChild(mobPill);
                 });
 
-                if (evs.length > maxMobile) {
-                    const more = document.createElement('span');
-                    more.className = 'text-[7.5px] font-semibold text-ink-muted text-center leading-none';
-                    more.textContent = `+${evs.length - maxMobile} more`;
-                    mobContainer.appendChild(more);
-                }
                 cell.appendChild(mobContainer);
 
                 // --- DESKTOP PRESENTATION (hidden sm:flex) ---
                 const dskContainer = document.createElement('div');
                 dskContainer.className = 'hidden sm:flex flex-col gap-0.5 w-full mt-0.5';
 
-                evs.forEach(ev => {
+                evs.slice(0, previewLimit).forEach(ev => {
                     const sc  = STATUS_CLASSES[ev.status] || STATUS_CLASSES.completed;
                     const btn = document.createElement('button');
                     btn.type  = 'button';
@@ -564,6 +567,18 @@
                     dskContainer.appendChild(btn);
                 });
                 cell.appendChild(dskContainer);
+                if (evs.length > previewLimit) {
+                    const more = document.createElement('button');
+                    more.type = 'button';
+                    more.className = 'self-start max-w-full shrink-0 rounded-full bg-maroon-base text-white px-1 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-bold leading-tight hover:bg-maroon-hover focus-visible:outline-2 focus-visible:outline-offset-1';
+                    more.textContent = `+${evs.length - previewLimit} more`;
+                    more.setAttribute('aria-label', `Show all ${evs.length} events on ${dateStr}`);
+                    more.addEventListener('click', e => {
+                        e.stopPropagation();
+                        openDayListPopup(dateStr, evs);
+                    });
+                    cell.appendChild(more);
+                }
             }
 
             grid.appendChild(cell);
@@ -575,7 +590,7 @@
         if (rem !== 0) {
             for (let i = 0; i < 7 - rem; i++) {
                 const b = document.createElement('div');
-                b.className = 'min-h-[52px] sm:min-h-[72px] border-b border-r border-border-card/40 bg-cream-soft/30 last:border-r-0';
+                b.className = 'h-20 sm:h-24 min-w-0 border-b border-r border-border-card/40 bg-cream-soft/30 last:border-r-0';
                 grid.appendChild(b);
             }
         }
@@ -691,7 +706,7 @@
                 </div>
                 <p class="text-ink-base text-[11px] mt-0.5 leading-relaxed">${ev.director_comments}</p>
             </div>` : ''}
-            ${ev.summary ? `<p class="text-[11px] text-ink-muted mt-2 leading-relaxed line-clamp-2">${ev.summary}</p>` : ''}
+            ${ev.summary ? `<p class="text-[11px] text-ink-muted mt-2 leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(ev.summary)}</p>` : ''}
         `;
 
         popActs.innerHTML = `
@@ -774,7 +789,7 @@
 
     // ── Global Review Modal functions ──────────────────────────────────────────
     window.openEventReviewById = function (id) {
-        const ev = ALL_EVENTS.find(e => e.id === Number(id));
+        const ev = ALL_EVENTS.find(e => e.id === Number(id)) || unpublishedEvents.find(e => e.id === Number(id));
         if (ev) {
             window.openEventReviewModal(ev);
         }
@@ -848,6 +863,8 @@
             });
             const activeMap = {
                 all: ['bg-maroon-base','text-white','border-maroon-base'],
+                ongoing: ['bg-maroon-base','text-white','border-maroon-base'],
+                past: ['bg-gray-500','text-white','border-gray-500'],
                 upcoming:  ['bg-green-base','text-white','border-green-base'],
                 completed: ['bg-gray-500','text-white','border-gray-500'],
                 cancelled: ['bg-red-500','text-white','border-red-500'],
@@ -891,7 +908,7 @@
 
     // Restore saved preference
     const saved = localStorage.getItem('adminEventsView') || 'calendar';
-    setTab(saved);
+    setTab(window.location.search && !new URLSearchParams(location.search).has('open_feedback') ? 'list' : saved);
 
     // ── Init ──────────────────────────────────────────────────────────────────
     render();

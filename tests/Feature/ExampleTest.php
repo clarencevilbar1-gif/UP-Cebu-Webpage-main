@@ -63,6 +63,44 @@ class ExampleTest extends TestCase
         ]);
     }
 
+    public function test_booking_validation_and_retries_preserve_one_record(): void
+    {
+        $payload = [
+            'full_name' => 'Maria Santos', 'email' => 'maria@example.org', 'affiliation' => 'UP Cebu',
+            'subject' => 'Visit', 'message' => 'Can we visit the office?', 'inquiry_type' => 'Meeting',
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
+        ];
+        $this->postJson('/inquiries', $payload + ['preferred_date' => today()->subDay()->toDateString()])
+            ->assertJsonValidationErrors('preferred_date');
+        $id = $this->postJson('/inquiries', $payload)->assertOk()->json('inquiry_id');
+        $this->postJson('/inquiries', $payload)->assertOk()->assertJsonPath('inquiry_id', $id);
+        $this->assertSame(1, Inquiry::where('email', $payload['email'])->count());
+        $messages = \Illuminate\Support\Facades\Mail::mailer('array')->getSymfonyTransport()->messages();
+        $this->assertCount(1, $messages);
+        $receipt = $messages->first()->getOriginalMessage();
+        $this->assertSame($payload['email'], $receipt->getTo()[0]->getAddress());
+        $this->assertSame("UP Cebu TTBDO received your inquiry #{$id}", $receipt->getSubject());
+        $this->assertStringContainsString("reference number", $receipt->getHtmlBody());
+    }
+
+    public function test_failed_login_only_remembers_identity(): void
+    {
+        $this->postJson('/admin/login', ['identity' => ['invalid'], 'password' => 'demo'])->assertUnprocessable();
+        $this->post('/admin/login', ['identity' => 'not-a-user', 'password' => 'demo'])
+            ->assertSessionHas('_old_input', ['identity' => 'not-a-user']);
+    }
+
+    public function test_draft_news_is_private_and_director_cannot_delete_an_inquiry(): void
+    {
+        $news = News::firstOrFail();
+        $news->update(['is_published' => false]);
+        $this->get(route('news.article', $news->slug))->assertNotFound();
+        $inquiry = Inquiry::firstOrFail();
+        $this->actingAs(Admin::where('role', 'director')->firstOrFail(), 'admin')
+            ->delete(route('admin.inquiries.destroy', $inquiry))->assertForbidden();
+        $this->assertModelExists($inquiry);
+    }
+
     public function test_inquiry_submission_with_fillable_organization(): void
     {
         $payload = [
@@ -217,7 +255,7 @@ class ExampleTest extends TestCase
             'title' => 'Next-Gen Startup Hackathon',
             'category' => 'WORKSHOP',
             'badge_label' => 'HACKATHON',
-            'event_date' => '2026-10-01',
+            'event_date' => today()->addDay()->toDateString(),
             'start_time' => '08:00 AM',
             'end_time' => '06:00 PM',
             'venue' => 'UP Cebu Performing Arts Hall',

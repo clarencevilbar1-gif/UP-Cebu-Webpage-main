@@ -91,7 +91,7 @@
                                 Inquiries &amp; Consultations: <a href="mailto:ttbdo.upcebu@up.edu.ph" style="color: #7B1113; text-decoration: underline;">ttbdo.upcebu@up.edu.ph</a>
                             </p>
                             <p style="margin: 0; font-size: 10px; color: #8C867E;">
-                                &copy; {{ date('Y') }} UP Cebu TTBDO. This is an official automated notification regarding your submitted inquiry.
+                                &copy; {{ date('Y') }} UP Cebu TTBDO. @yield('footer_note', 'This is an official automated notification regarding your submitted inquiry.')
                             </p>
                         </td>
                     </tr>

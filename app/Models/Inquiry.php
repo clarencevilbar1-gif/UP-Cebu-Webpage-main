@@ -11,6 +11,23 @@ class Inquiry extends Model
 
     protected $table = 'inquiries';
 
+    protected $attributes = ['status' => 'not_requested'];
+
+    public function latestChange()
+    {
+        return $this->hasOne(BookingChange::class)->latestOfMany();
+    }
+
+    public function decisionLabel(): string
+    {
+        return match ($this->status) {
+            'not_requested' => 'No decision requested',
+            'requested' => 'Awaiting Admin decision',
+            'pending' => 'Check if a decision is needed',
+            default => ucfirst($this->status),
+        };
+    }
+
     protected $fillable = [
         'full_name',
         'email',
@@ -32,7 +49,15 @@ class Inquiry extends Model
         'approved_at',
         'responded_at',
         'ip_address',
+        'submission_key',
     ];
+
+    protected $hidden = ['submission_key'];
+
+    public function owner()
+    {
+        return $this->belongsTo(Admin::class, 'owner_id');
+    }
 
     protected $appends = [
         'response_turnaround',
@@ -60,7 +85,7 @@ class Inquiry extends Model
         $createdDate = ($this->created_at ?? now())->copy()->startOfDay();
         $actionTimestamp = $this->approved_at ?? $this->responded_at ?? $this->reviewed_at;
 
-        if (!$actionTimestamp && !in_array($this->status, ['pending']) && $this->updated_at && $this->created_at && $this->updated_at->gt($this->created_at)) {
+        if (!$actionTimestamp && !in_array($this->status, ['pending', 'requested', 'not_requested'], true) && $this->updated_at && $this->created_at && $this->updated_at->gt($this->created_at)) {
             $actionTimestamp = $this->updated_at;
         }
 
@@ -215,9 +240,36 @@ class Inquiry extends Model
         return $this->belongsTo(Admin::class, 'notes_by');
     }
 
+    public static function dashboardDecisionsFor(Admin $user): array
+    {
+        $ownerId = $user->id;
+        $columns = ['id', 'status', 'subject', 'full_name', 'conversation_state'];
+        $decisionAlerts = $user->unreadNotifications()->where('data->type_label', 'Admin decision')->get();
+        return [
+            'decisionUnread' => $decisionAlerts->count(),
+            'decisionLinks' => $decisionAlerts->unique('data.item_id')->keyBy('data.item_id'),
+            'pendingChanges' => $user->isAdminRole()
+                ? static::with('latestChange')->where('status', 'approved')
+                    ->whereHas('latestChange', fn ($change) => $change->where('status', 'pending'))
+                    ->orderBy('updated_at')->orderBy('id')->get($columns)
+                : collect(),
+            'followUps' => static::decisionFollowUpsFor($ownerId)->with('latestChange')->get($columns),
+            'recentDecisions' => static::with('latestChange')->where('owner_id', $ownerId)->whereIn('status', ['approved', 'declined'])
+                ->whereIn('conversation_state', ['answered', 'resolved', 'waiting_for_inquirer'])
+                ->latest('updated_at')->orderByDesc('id')->limit(5)->get($columns),
+        ];
+    }
+
+    public function scopeDecisionFollowUpsFor($query, $ownerId)
+    {
+        return $query->where('owner_id', $ownerId)->whereIn('status', ['approved', 'declined'])
+            ->whereIn('conversation_state', ['staff_follow_up', 'needs_response'])
+            ->orderByDesc('updated_at')->orderByDesc('id');
+    }
+
     public function scopePending($query)
     {
-        return $query->where('status', 'pending');
+        return $query->where(fn ($q) => $q->whereIn('status', ['pending', 'requested'])->orWhere(fn ($q) => $q->where('status', 'approved')->whereHas('latestChange', fn ($c) => $c->where('status', 'pending'))));
     }
 
     public function scopeFilterByStatus($query, $status)

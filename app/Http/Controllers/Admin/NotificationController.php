@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Event;
+use App\Models\Inquiry;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -14,14 +16,21 @@ class NotificationController extends Controller
     /**
      * Display a listing of system feedback and operational notifications.
      */
-    public function index(Request $request): View
+    public function index(Request $request): View|RedirectResponse
     {
         $user = Auth::guard('admin')->user();
         $filter = $request->query('filter', 'all');
 
+        if (!in_array($filter, ['all', 'unread', 'event', 'inquiry', 'decisions', 'replies', 'read'], true)) {
+            $filter = 'all';
+        }
         $query = $user->notifications();
 
-        if ($filter === 'unread') {
+        if ($filter === 'replies') {
+            $query->whereNull('read_at')->where('data->type_label', 'Inquirer reply');
+        } elseif ($filter === 'decisions') {
+            $query->whereNull('read_at')->where('data->type_label', 'Admin decision');
+        } elseif ($filter === 'unread') {
             $query->whereNull('read_at');
         } elseif ($filter === 'read') {
             $query->whereNotNull('read_at');
@@ -31,12 +40,17 @@ class NotificationController extends Controller
             $query->where('data->item_type', 'inquiry');
         }
 
-        $notifications = $query->paginate(12)->withQueryString();
+        $notifications = $query->orderByDesc('id')->paginate(12)->withQueryString();
+        if ($notifications->currentPage() > $notifications->lastPage()) {
+            return redirect($notifications->url($notifications->lastPage()));
+        }
 
         $stats = [
             'total'          => $user->notifications()->count(),
             'unread'         => $user->unreadNotifications()->count(),
             'event_feedback' => $user->notifications()->where('data->item_type', 'event')->count(),
+            'decisions' => $user->unreadNotifications()->where('data->type_label', 'Admin decision')->count(),
+            'replies' => $user->unreadNotifications()->where('data->type_label', 'Inquirer reply')->count(),
             'inquiry_feedback' => $user->notifications()->where('data->item_type', 'inquiry')->count(),
         ];
 
@@ -53,6 +67,16 @@ class NotificationController extends Controller
             return response()->json(['count' => 0, 'notifications' => []]);
         }
 
+        if ($request->boolean('decisions')) {
+            $payload = ['count' => $user->unreadNotifications()->where('data->type_label', 'Admin decision')->count()];
+            $payload['totalUnread'] = $user->unreadNotifications()->count();
+            $payload['unreadReplies'] = $user->unreadNotifications()->where('data->type_label', 'Inquirer reply')->count();
+            if ($request->boolean('dashboard') && $user->canEdit()) {
+                $decisions = \App\Models\Inquiry::dashboardDecisionsFor($user);
+                $payload['followUps'] = view('partials.decision-follow-ups', $decisions)->render();
+            }
+            return response()->json($payload)->header('Cache-Control', 'no-store');
+        }
         $unreadCount = $user->unreadNotifications()->count();
         $recent = $user->notifications()->take(7)->get()->map(function ($item) {
             $data = is_array($item->data) ? $item->data : (json_decode($item->data, true) ?? []);
@@ -80,6 +104,27 @@ class NotificationController extends Controller
     /**
      * Mark a specific notification as read.
      */
+    public function open(string $id): RedirectResponse
+    {
+        $user = Auth::guard('admin')->user();
+        $notification = $user->notifications()->findOrFail($id);
+        $data = $notification->data;
+        $itemId = $data['item_id'] ?? null;
+        $type = $data['item_type'] ?? '';
+        $path = parse_url($data['action_url'] ?? '', PHP_URL_PATH);
+        $notification->markAsRead();
+        if ($type === 'inquiry' && Inquiry::whereKey($itemId)->exists()) {
+            if ($user->canEdit() && $path === "/admin/inquiries/$itemId/conversation") {
+                return redirect()->route('admin.conversation.show', $itemId);
+            }
+            return redirect()->route('admin.inquiries.index', ['highlight_inquiry' => $itemId]);
+        }
+        if ($type === 'event' && Event::whereKey($itemId)->exists()) {
+            return redirect()->route('admin.events.index', ['highlight_event' => $itemId, 'open_feedback' => 1]);
+        }
+        return back()->with('error_message', 'The linked record is no longer available.');
+    }
+
     public function markAsRead(Request $request, string $id): JsonResponse|RedirectResponse
     {
         $user = Auth::guard('admin')->user();
@@ -90,6 +135,7 @@ class NotificationController extends Controller
             return response()->json([
                 'success' => true,
                 'count'   => $user->unreadNotifications()->count(),
+                'unreadReplies' => $user->unreadNotifications()->where('data->type_label', 'Inquirer reply')->count(),
             ]);
         }
 
@@ -114,12 +160,13 @@ class NotificationController extends Controller
     public function markAllAsRead(Request $request): JsonResponse|RedirectResponse
     {
         $user = Auth::guard('admin')->user();
-        $user->unreadNotifications->markAsRead();
+        $user->unreadNotifications()->update(['read_at' => now()]);
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
-                'count'   => 0,
+                'count'   => $user->unreadNotifications()->count(),
+                'unreadReplies' => $user->unreadNotifications()->where('data->type_label', 'Inquirer reply')->count(),
             ]);
         }
 

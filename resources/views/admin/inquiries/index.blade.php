@@ -42,8 +42,9 @@
     </a>
     <a href="{{ route('admin.inquiries.index', ['status' => 'pending', 'search' => request('search')]) }}"
         class="px-3.5 py-1.5 rounded-full whitespace-nowrap transition-colors {{ $status === 'pending' ? 'bg-amber-600 text-white font-bold' : 'bg-white border border-border-card text-ink-muted hover:bg-cream-soft' }}">
-        Pending
+        Admin decision queue
     </a>
+    <a class="px-3 py-1.5 rounded-full whitespace-nowrap border {{ $status === 'legacy' ? 'bg-maroon-base text-white' : 'bg-white' }}" href="{{ route('admin.inquiries.index', ['status' => 'legacy']) }}">Older inquiries to review</a>
     <a href="{{ route('admin.inquiries.index', ['status' => 'approved', 'search' => request('search')]) }}"
         class="px-3.5 py-1.5 rounded-full whitespace-nowrap transition-colors {{ $status === 'approved' ? 'bg-green-700 text-white font-bold' : 'bg-white border border-border-card text-ink-muted hover:bg-cream-soft' }}">
         Approved
@@ -62,6 +63,13 @@
 <div class="bg-white border border-border-card rounded-2xl p-4 shadow-xs mb-6">
     <form action="{{ route('admin.inquiries.index') }}" method="GET" class="flex items-center gap-3">
         <input type="hidden" name="status" value="{{ $status }}">
+        @unless(auth('admin')->user()->isDirector())
+        <select aria-label="Filter conversations" name="conversation" class="border rounded p-2 text-sm">
+            @foreach (['' => 'All conversations', 'mine' => 'Assigned to me', 'unassigned' => 'Unassigned', 'needs_response' => 'Needs response', 'waiting_for_inquirer' => 'Waiting for inquirer', 'staff_follow_up' => 'Staff follow-up', 'answered' => 'Answered', 'resolved' => 'Resolved'] as $value => $label)
+                <option value="{{ $value }}" @selected(request('conversation', '') === $value)>{{ $label }}</option>
+            @endforeach
+        </select>
+        @endunless
         <div class="relative flex-1">
             <input type="text" name="search" value="{{ request('search') }}" placeholder="Search by name, organization, subject, email, or message..."
                 class="w-full pl-9 pr-4 py-2 bg-cream-soft border border-border-card rounded-lg text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none transition-colors" />
@@ -86,7 +94,7 @@
                 <tr class="border-b border-border-card bg-cream-soft text-ink-muted uppercase font-bold text-[10.5px] tracking-wider">
                     <th class="py-3.5 px-4 sm:px-6">Sender &amp; Org</th>
                     <th class="py-3.5 px-4">Subject &amp; Category</th>
-                    <th class="py-3.5 px-4">Inquiry Status</th>
+                    <th class="py-3.5 px-4">Admin decision</th>
                     <th class="py-3.5 px-4">Director &amp; Staff Notes</th>
                     <th class="py-3.5 px-4">Received</th>
                     <th class="py-3.5 px-4 sm:px-6 text-right">Actions</th>
@@ -98,6 +106,11 @@
                     <td class="py-4 px-4 sm:px-6">
                         <span class="font-bold text-ink-base block text-sm">{{ $inq->full_name }}</span>
                         <span class="text-[11px] text-ink-muted block">{{ $inq->email }}</span>
+                        @unless(auth('admin')->user()->isDirector())
+                        <a class="inquiry-action my-1 text-xs" href="{{ route('admin.conversation.show', $inq) }}">Open conversation <span aria-hidden="true">→</span></a>
+                        <div><span class="thread-state" data-state="{{ $inq->conversation_state }}">{{ ucfirst(str_replace('_', ' ', $inq->conversation_state)) }}</span></div>
+                        <small class="block text-ink-muted">{{ $inq->owner?->full_name ?? 'Unassigned' }}</small>
+                        @endunless
                         <span class="text-[10px] text-green-base font-semibold uppercase tracking-wider block mt-0.5">
                             {{ $inq->affiliation }}
                         </span>
@@ -119,25 +132,11 @@
                     </td>
                     <td class="py-4 px-4 whitespace-nowrap">
                         @php
-                            $badgeClass = match($inq->status) {
-                                'pending'              => 'bg-amber-100 text-amber-800 border-amber-300',
-                                'approved'             => 'bg-green-100 text-green-800 border-green-300',
-                                'declined'             => 'bg-red-100 text-red-800 border-red-300',
-                                default                => 'bg-gray-100 text-gray-700 border-gray-300',
-                            };
-                            $badgeLabel = match($inq->status) {
-                                'pending'              => 'Pending',
-                                'approved'             => 'Approved',
-                                'declined'             => 'Declined',
-                                default                => ucfirst(str_replace('_', ' ', $inq->status)),
-                            };
                             $turn = $inq->response_turnaround;
                             $moved = $inq->time_since_moved;
                         @endphp
                         <div class="space-y-1">
-                            <span class="text-[10px] uppercase font-bold px-2.5 py-1 rounded-full border inline-block {{ $badgeClass }}">
-                                {{ $badgeLabel }}
-                            </span>
+                            @include('partials.inquiry-decision-badge', ['inquiry' => $inq])
                             @if ($inq->review_status && !in_array($inq->status, ['approved', 'declined']))
                             <div class="block">
                                 <span class="text-[9px] uppercase font-bold px-2 py-0.5 rounded-full border inline-block {{ $inq->review_status === 'needs_revision' ? 'bg-orange-100 text-orange-800 border-orange-300' : 'bg-sky-100 text-sky-800 border-sky-300' }}"
@@ -449,12 +448,13 @@
                     <div>
                         <div class="flex flex-wrap items-center gap-2 mb-1.5 min-h-[1.5rem]">
                             <label for="modal-status-select" class="block text-xs font-bold uppercase tracking-wider text-ink-base">
-                                Inquiry Status
+                                Admin decision
                             </label>
                             <span id="modal-status-badge"></span>
                             <span id="modal-review-badge" class="hidden"></span>
                         </div>
                         @if ($canChangeStatus)
+                        <a id="review-booking-change" hidden class="font-bold underline" href="#">Review the proposed booking change</a>
                         <select id="modal-status-select" name="status"
                             class="w-full h-12 px-3 py-2 bg-cream-soft border border-border-card rounded-lg text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none">
                             <option value="" selected disabled hidden>Select a decision...</option>
@@ -541,7 +541,12 @@ function buildByline(person, when) {
 
 // Colored status badge shown next to "Inquiry Status" (Pending gets the beeping glow)
 const STATUS_BADGES = {
-    pending:  { label: 'Pending',  badge: 'bg-amber-100 text-amber-900 border-amber-400', dot: 'bg-amber-500', pulse: true },
+    change_pending: { label: 'Change awaiting Admin approval', badge: 'bg-amber-100 text-amber-900 border-amber-400', dot: 'bg-amber-500', pulse: true },
+    change_approved: { label: 'Booking change approved', badge: 'bg-green-100 text-green-800 border-green-300', dot: 'bg-green-600' },
+    change_declined: { label: 'Change declined · original terms retained', badge: 'bg-gray-100 text-gray-700 border-gray-300', dot: 'bg-gray-400' },
+    pending: { label: 'Check if a decision is needed', badge: 'bg-amber-100 text-amber-900 border-amber-400', dot: 'bg-amber-500', pulse: false },
+    requested: { label: 'Awaiting Admin decision', badge: 'bg-amber-100 text-amber-900 border-amber-400', dot: 'bg-amber-500', pulse: true },
+    not_requested: { label: 'No decision requested', badge: 'bg-gray-100 text-gray-700 border-gray-300', dot: 'bg-gray-400', pulse: false },
     approved: { label: 'Approved', badge: 'bg-green-100 text-green-800 border-green-300', dot: 'bg-green-600', pulse: false },
     declined: { label: 'Declined', badge: 'bg-red-100 text-red-800 border-red-300',       dot: 'bg-red-600',   pulse: false },
 };
@@ -623,17 +628,24 @@ function openInquiryModal(inq) {
     document.getElementById('modal-inq-message').textContent = inq.message || '';
 
     const currentStatus = inq.status || 'pending';
-    renderStatusBadge(currentStatus);
+    const change = currentStatus === 'approved' ? inq.latest_change : null;
+    renderStatusBadge(change ? 'change_' + change.status : currentStatus);
+    const reviewChange = document.getElementById('review-booking-change');
+    if (reviewChange) {
+        reviewChange.hidden = change?.status !== 'pending';
+        reviewChange.href = "{{ url('/admin/inquiries') }}/" + inq.id + "/conversation";
+    }
     const isDecided = ['approved', 'declined'].includes(currentStatus);
     renderReviewBadge(inq.review_status, isDecided);
     // Admin only: remind them when the Director flagged a still-pending inquiry
     const reviewNote = document.getElementById('modal-review-note');
     if (reviewNote) {
-        reviewNote.classList.toggle('hidden', !(inq.review_status === 'needs_revision' && currentStatus === 'pending'));
+        reviewNote.classList.toggle('hidden', !(inq.review_status === 'needs_revision' && ['not_requested', 'pending', 'requested'].includes(currentStatus)));
     }
     // Only the Admin has the dropdown; it starts empty until a decision (Approved / Declined) is made
     const statusSelect = document.getElementById('modal-status-select');
     if (statusSelect) {
+        statusSelect.disabled = change?.status === 'pending';
         if (['approved', 'declined'].includes(currentStatus)) {
             statusSelect.value = currentStatus;
         } else {
@@ -832,7 +844,7 @@ function confirmStatusChange(e) {
     e.preventDefault();
     const form = e.target;
     const approving = select.value === 'approved';
-    const flagged = inq.review_status === 'needs_revision' && inq.status === 'pending';
+    const flagged = inq.review_status === 'needs_revision' && ['not_requested', 'pending', 'requested'].includes(inq.status);
     const alreadyDecided = ['approved', 'declined'].includes(inq.status);
 
     let html = '<p style="margin:0 0 .6rem">An official email will be sent to <strong>' + escapeHtml(inq.email || 'the client') + '</strong>.</p>';

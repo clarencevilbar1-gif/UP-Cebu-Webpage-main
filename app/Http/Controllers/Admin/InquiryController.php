@@ -13,7 +13,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
+use App\Mail\InquiryMailer;
 use Illuminate\View\View;
 
 class InquiryController extends Controller
@@ -23,14 +23,22 @@ class InquiryController extends Controller
         $status = trim($request->query('status', 'all'));
         $search = trim($request->query('search', ''));
 
-        $allowedStatuses = ['pending', 'approved', 'declined', 'resolved', 'archived', 'needs_revision'];
+        $allowedStatuses = ['pending', 'requested', 'not_requested', 'legacy', 'approved', 'declined', 'resolved', 'archived', 'needs_revision'];
 
         $inquiriesList = Inquiry::query()
-            ->with(['reviewer', 'approver', 'notesAuthor'])
+            ->with(['reviewer', 'approver', 'latestChange', 'notesAuthor', 'owner'])
+            ->when($request->query('conversation') === 'mine', fn ($q) => $q->where('owner_id', auth('admin')->id()))
+            ->when($request->query('conversation') === 'unassigned', fn ($q) => $q->whereNull('owner_id'))
+            ->when(in_array($request->query('conversation'), ['needs_response', 'waiting_for_inquirer', 'staff_follow_up', 'answered', 'resolved'], true),
+                fn ($q) => $q->where('conversation_state', $request->query('conversation')))
             ->when($status !== 'all' && in_array($status, $allowedStatuses), function ($query) use ($status) {
                 if ($status === 'needs_revision') {
                     // The Director's flag, kept separate from the inquiry status (only while still pending)
-                    $query->where('review_status', 'needs_revision')->where('status', 'pending');
+                    $query->where('review_status', 'needs_revision')->whereIn('status', ['pending', 'requested', 'not_requested']);
+                } elseif ($status === 'pending') {
+                    $query->pending();
+                } elseif ($status === 'legacy') {
+                    $query->where('status', 'pending');
                 } else {
                     $query->where('status', $status);
                 }
@@ -49,8 +57,9 @@ class InquiryController extends Controller
             ->withQueryString();
 
         $selectedInquiry = null;
-        if ($request->has('id')) {
-            $selectedInquiry = Inquiry::with(['reviewer', 'approver', 'notesAuthor'])->find($request->query('id'));
+        $selectedId = $request->integer('id') ?: $request->integer('highlight_inquiry');
+        if ($selectedId > 0) {
+            $selectedInquiry = Inquiry::with(['reviewer', 'approver', 'latestChange', 'notesAuthor'])->find($selectedId);
         }
 
         return view('admin.inquiries.index', compact('inquiriesList', 'status', 'search', 'selectedInquiry'));
@@ -58,7 +67,7 @@ class InquiryController extends Controller
 
     public function show(Inquiry $inquiry): JsonResponse
     {
-        $inquiry->load(['reviewer', 'approver', 'notesAuthor']);
+        $inquiry->load(['reviewer', 'approver', 'latestChange', 'notesAuthor']);
         return response()->json($inquiry);
     }
 
@@ -81,6 +90,13 @@ class InquiryController extends Controller
             unset($validated['status']);
         }
         $newStatus = $validated['status'] ?? $oldStatus;
+        if ($newStatus !== $oldStatus && ($newStatus === 'pending' || ($oldStatus === 'not_requested' && !in_array($newStatus, ['approved', 'declined'], true)))) {
+            return back()->with('error_message', 'Choose Approved or Declined to record a decision.');
+        }
+
+        if ($newStatus !== $oldStatus && $inquiry->latestChange?->status === 'pending') {
+            return back()->with('error_message', 'Review the requested change in the conversation. The original booking stays confirmed.');
+        }
 
         // Only the Director may write review comments. Ignore them from any other role.
         if (!$currentUser || !$currentUser->isDirector()) {
@@ -176,17 +192,41 @@ class InquiryController extends Controller
 
         // Track when inquiry was first responded / moved
         if (empty($inquiry->responded_at)) {
-            if ($newStatus !== 'pending' || !empty($newNotes) || !empty($request->input('director_comments'))) {
+            if (!in_array($newStatus, ['pending', 'requested', 'not_requested'], true) || !empty($newNotes) || !empty($validated['director_comments'])) {
                 $validated['responded_at'] = now();
             }
         }
 
-        $inquiry->update($validated);
-
-        // Send email notifications on approval or decline
-        $this->sendStatusNotification($inquiry, $oldStatus, $newStatus);
-
         $statusChanged = $oldStatus !== $newStatus;
+        if ($statusChanged) {
+            $saved = \Illuminate\Support\Facades\DB::transaction(function () use ($inquiry, $oldStatus, $newStatus, $validated, $currentUser) {
+                $saved = Inquiry::whereKey($inquiry->id)->where('status', $oldStatus)->update($validated);
+                if ($saved && in_array($newStatus, ['approved', 'declined'], true)) {
+                    $inquiry->refresh();
+                    if ($inquiry->owner && $inquiry->owner_id != $currentUser->id) {
+                        $inquiry->owner->notify(new FeedbackNotification([
+                            'type_label' => 'Admin decision', 'title' => "Inquiry #{$inquiry->id} {$newStatus}",
+                            'message' => $newStatus === 'approved' ? 'Review the booking and confirm any outstanding arrangements with the visitor.' : 'Review the decision and follow up on any outstanding questions or alternatives.',
+                            'reviewer_name' => $currentUser->full_name, 'reviewer_role' => $currentUser->role,
+                            'item_type' => 'inquiry', 'item_id' => $inquiry->id, 'item_title' => $inquiry->subject,
+                            'action_url' => route('admin.conversation.show', $inquiry, false),
+                        ]));
+                    }
+                }
+                return $saved;
+            });
+            if (!$saved) {
+                return back()->with('error_message', 'Another decision was saved first. Check the current status before trying again.');
+            }
+            $inquiry->refresh();
+            if (!$this->sendStatusNotification($inquiry, $oldStatus, $newStatus)) {
+                return back()->with('error_message', 'The decision was saved, but the notification email could not be sent. Please follow up with the client.');
+            }
+        } else {
+            unset($validated['status']);
+            $inquiry->update($validated);
+        }
+
         $message = match (true) {
             $statusChanged && $newStatus === 'approved'
                 => 'Inquiry record updated and approval email sent to ' . $inquiry->email . '.',
@@ -287,18 +327,8 @@ class InquiryController extends Controller
             return redirect()->back()->with('error_message', 'Only the Admin can approve inquiries.');
         }
 
-        $oldStatus = $inquiry->status;
-
-        $inquiry->update([
-            'status'       => 'approved',
-            'approved_by'  => $currentUser->id,
-            'approved_at'  => now(),
-            'responded_at' => $inquiry->responded_at ?? now(),
-        ]);
-
-        $this->sendStatusNotification($inquiry, $oldStatus, 'approved');
-
-        return redirect()->back()->with('success_message', 'Inquiry request has been officially approved and notification email sent.');
+        $request->replace(['status' => 'approved']);
+        return $this->update($request, $inquiry);
     }
 
     /**
@@ -311,16 +341,8 @@ class InquiryController extends Controller
             return redirect()->back()->with('error_message', 'Only the Admin can decline inquiries.');
         }
 
-        $oldStatus = $inquiry->status;
-
-        $inquiry->update([
-            'status'       => 'declined',
-            'responded_at' => $inquiry->responded_at ?? now(),
-        ]);
-
-        $this->sendStatusNotification($inquiry, $oldStatus, 'declined');
-
-        return redirect()->back()->with('success_message', 'Inquiry request has been marked as Declined and notification email sent.');
+        $request->replace(['status' => 'declined']);
+        return $this->update($request, $inquiry);
     }
 
     /**
@@ -361,6 +383,7 @@ class InquiryController extends Controller
 
     public function destroy(Inquiry $inquiry): RedirectResponse
     {
+        abort_unless(Auth::guard('admin')->user()->canEdit(), 403);
         $inquiry->delete();
         return redirect()->back()->with('success_message', 'Inquiry record deleted successfully.');
     }
@@ -368,24 +391,31 @@ class InquiryController extends Controller
     /**
      * Dispatch email notification when inquiry status transitions to approved or declined.
      */
-    private function sendStatusNotification(Inquiry $inquiry, ?string $oldStatus, string $newStatus): void
+    private function sendStatusNotification(Inquiry $inquiry, ?string $oldStatus, string $newStatus): bool
     {
         if ($oldStatus === $newStatus) {
-            return;
+            return true;
         }
 
-        if (empty($inquiry->email)) {
-            return;
+        if (!in_array($newStatus, ['approved', 'declined'], true)) {
+            return true;
         }
 
         try {
-            if ($newStatus === 'approved') {
-                Mail::to($inquiry->email)->send(new InquiryApprovedMail($inquiry));
-            } elseif ($newStatus === 'declined') {
-                Mail::to($inquiry->email)->send(new InquiryDeclinedMail($inquiry));
+            $mail = $newStatus === 'approved' ? new InquiryApprovedMail($inquiry) : new InquiryDeclinedMail($inquiry);
+            $sent = InquiryMailer::current()->to($inquiry->email)->send($mail);
+            if (!$sent) {
+                throw new \RuntimeException('Mail transport did not accept the message.');
             }
+            Log::info('Inquiry decision email accepted by mail transport', [
+                'inquiry_id' => $inquiry->id, 'decision' => $newStatus, 'message_id' => $sent->getMessageId(),
+            ]);
+            return true;
         } catch (\Throwable $e) {
-            Log::warning('Failed sending inquiry status email to ' . $inquiry->email . ': ' . $e->getMessage());
+            Log::warning('Failed sending inquiry status email', [
+                'inquiry_id' => $inquiry->id, 'decision' => $newStatus, 'error_type' => $e::class,
+            ]);
+            return false;
         }
     }
 }

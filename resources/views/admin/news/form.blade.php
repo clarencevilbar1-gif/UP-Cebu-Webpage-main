@@ -181,12 +181,14 @@
     <!-- Row 6: Featured & Published Status -->
     <div class="flex flex-wrap items-center gap-6 pt-2">
         <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="hidden" name="is_featured" value="0">
             <input type="checkbox" name="is_featured" value="1" {{ old('is_featured', $news->is_featured) ? 'checked' : '' }}
                 class="rounded border-border-card text-gold-base focus:ring-gold-base h-4 w-4">
             <span class="text-xs font-bold text-ink-base">Featured on Homepage Hero Column</span>
         </label>
 
         <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="hidden" name="is_published" value="0">
             <input type="checkbox" name="is_published" value="1" {{ old('is_published', $news->is_published ?? true) ? 'checked' : '' }}
                 class="rounded border-border-card text-green-base focus:ring-green-base h-4 w-4">
             <span class="text-xs font-bold text-ink-base">Publish publicly</span>

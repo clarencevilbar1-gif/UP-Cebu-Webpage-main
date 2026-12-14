@@ -185,9 +185,42 @@ class Event extends Model
         $this->enable_view_link = (bool) $value;
     }
 
+    public function getScheduleStatusAttribute(): string
+    {
+        if (in_array($this->status, ['cancelled', 'completed'], true)) {
+            return $this->status;
+        }
+
+        $today = today();
+        if ($this->event_date->gt($today)) {
+            return 'upcoming';
+        }
+
+        return ($this->end_date ?? $this->event_date)->lt($today) ? 'past' : 'ongoing';
+    }
+
+    public function scopePublished($query)
+    {
+        return $query->where('approval_status', 'approved');
+    }
+
+    public function scopeWithScheduleStatus($query, string $status)
+    {
+        $today = today()->toDateString();
+
+        return match ($status) {
+            'cancelled', 'completed' => $query->where('status', $status),
+            'upcoming' => $query->where('status', 'upcoming')->where('event_date', '>', $today),
+            'ongoing' => $query->where('status', 'upcoming')->where('event_date', '<=', $today)
+                ->whereRaw('COALESCE(end_date, event_date) >= ?', [$today]),
+            'past' => $query->where('status', 'upcoming')->whereRaw('COALESCE(end_date, event_date) < ?', [$today]),
+            default => $query,
+        };
+    }
+
     public function scopeUpcoming($query)
     {
-        return $query->where('status', '!=', 'cancelled')->where('status', 'upcoming');
+        return $query->withScheduleStatus('upcoming');
     }
 
     public function scopeFeatured($query)

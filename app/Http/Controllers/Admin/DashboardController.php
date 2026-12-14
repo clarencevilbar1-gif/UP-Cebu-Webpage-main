@@ -14,6 +14,7 @@ class DashboardController extends Controller
     public function index(): View
     {
         $currentAdmin = Auth::guard('admin')->user();
+        $decisions = Inquiry::dashboardDecisionsFor($currentAdmin);
 
         $totalNews = News::count();
         $totalEvents = Event::where('status', '!=', 'cancelled')->count();
@@ -24,15 +25,16 @@ class DashboardController extends Controller
         $pendingEventsCount = Event::where('approval_status', 'pending_approval')->count();
         $reviewedEventsCount = Event::where('approval_status', 'reviewed')->count();
         $rejectedEventsCount = Event::where('approval_status', 'rejected')->count();
-        $pendingInquiriesCount = Inquiry::where('status', 'pending')->count();
+        $pendingInquiriesCount = $pendingInquiries;
         $needsRevisionInquiriesCount = Inquiry::where('review_status', 'needs_revision')->count();
 
-        $recentInquiries = Inquiry::latest()->take(5)->get();
+        $recentInquiries = Inquiry::with('latestChange')->latest()->take(5)->get();
         $recentNewsList = News::latest('published_date')->take(3)->get(['id', 'title', 'category', 'is_featured', 'published_date']);
-        $upcomingEventsList = Event::where('status', '!=', 'cancelled')->orderBy('event_date', 'asc')->take(3)->get(['id', 'title', 'event_date', 'venue', 'status', 'approval_status']);
+        $upcomingEventsList = Event::published()->upcoming()->orderBy('event_date', 'asc')->take(3)->get(['id', 'title', 'event_date', 'venue', 'status', 'approval_status']);
 
         return view('admin.dashboard', compact(
             'currentAdmin',
+            'decisions',
             'totalNews',
             'totalEvents',
             'totalInquiries',

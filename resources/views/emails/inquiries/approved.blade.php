@@ -14,11 +14,11 @@
 
 <!-- Greeting & Headline -->
 <h1 style="margin: 0 0 14px 0; font-size: 22px; font-weight: 800; color: #7B1113; line-height: 1.3;">
-    Hello! {{ $organizationName }}
+    Dear {{ $inquiry->full_name }},
 </h1>
 
 <p style="font-size: 15px; line-height: 1.6; color: #26231F; margin: 0 0 16px 0;">
-    <strong>You are approved!</strong> We are delighted to inform you that your request regarding <strong>&ldquo;{{ $inquiry->subject }}&rdquo;</strong> has been officially approved by the UP Cebu Technology Transfer and Business Development Office (TTBDO).
+    We have approved your request regarding <strong>&ldquo;{{ $inquiry->subject }}&rdquo;</strong>.
 </p>
 
 <p style="font-size: 14px; line-height: 1.6; color: #4A463F; margin: 0 0 24px 0;">

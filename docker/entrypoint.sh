@@ -46,12 +46,8 @@ ADMIN_COUNT=$(php -r "
 require 'vendor/autoload.php';
 \$app = require 'bootstrap/app.php';
 \$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-try {
-    echo \App\Models\Admin::count();
-} catch (Throwable \$e) {
-    echo '0';
-}
-" 2>/dev/null || echo "0")
+echo \App\Models\Admin::count();
+")
 
 if [ "$ADMIN_COUNT" = "0" ]; then
     echo "[entrypoint] Seeding initial database records..."

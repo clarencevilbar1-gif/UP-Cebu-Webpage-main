@@ -34,7 +34,7 @@
         <!-- Scrollable Form Body -->
         <div class="p-5 sm:p-6 lg:p-7 overflow-y-auto">
             @if ($errors->any())
-            <div class="mb-5 p-3.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs">
+            <div role="alert" tabindex="-1" class="mb-5 p-3.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs">
                 <strong class="font-bold block mb-1">Please correct the following:</strong>
                 <ul class="list-disc list-inside space-y-0.5">
                     @foreach ($errors->all() as $error)
@@ -46,6 +46,7 @@
 
             <form action="{{ route('inquiries.store') }}" method="POST" class="space-y-4" id="public-booking-form">
                 @csrf
+                <input type="hidden" name="submission_token" value="{{ old('submission_token', (string) Str::uuid()) }}">
 
                 <!-- Name & Email -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -53,7 +54,7 @@
                         <label for="modal_inq_full_name" class="block text-[11px] font-bold uppercase tracking-wider text-ink-base mb-1">
                             Full Name <span class="text-maroon-base">*</span>
                         </label>
-                        <input type="text" id="modal_inq_full_name" name="full_name" required
+                        <input type="text" id="modal_inq_full_name" name="full_name" maxlength="100" required
                             value="{{ old('full_name') }}"
                             placeholder="e.g. Maria Santos"
                             class="w-full px-3 py-2 bg-cream-soft border border-border-card rounded-lg text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none transition-colors" />
@@ -63,7 +64,7 @@
                         <label for="modal_inq_email" class="block text-[11px] font-bold uppercase tracking-wider text-ink-base mb-1">
                             Email Address <span class="text-maroon-base">*</span>
                         </label>
-                        <input type="email" id="modal_inq_email" name="email" required
+                        <input type="email" id="modal_inq_email" name="email" maxlength="100" required
                             value="{{ old('email') }}"
                             placeholder="e.g. msantos@up.edu.ph"
                             class="w-full px-3 py-2 bg-cream-soft border border-border-card rounded-lg text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none transition-colors" />
@@ -76,7 +77,7 @@
                         <label for="modal_inq_contact_number" class="block text-[11px] font-bold uppercase tracking-wider text-ink-base mb-1">
                             Contact / Mobile No.
                         </label>
-                        <input type="tel" id="modal_inq_contact_number" name="contact_number"
+                        <input type="tel" id="modal_inq_contact_number" name="contact_number" maxlength="30"
                             value="{{ old('contact_number') }}"
                             placeholder="e.g. 0917 123 4567"
                             class="w-full px-3 py-2 bg-cream-soft border border-border-card rounded-lg text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none transition-colors" />
@@ -86,7 +87,7 @@
                         <label for="modal_inq_affiliation" class="block text-[11px] font-bold uppercase tracking-wider text-ink-base mb-1">
                             Organization <span class="text-maroon-base">*</span>
                         </label>
-                        <input type="text" id="modal_inq_affiliation" name="affiliation" required
+                        <input type="text" id="modal_inq_affiliation" name="affiliation" maxlength="150" required
                             value="{{ old('affiliation') }}"
                             placeholder="e.g. SKSU / UP Cebu / Agency / Company"
                             class="w-full px-3 py-2 bg-cream-soft border border-border-card rounded-lg text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none transition-colors" />
@@ -116,7 +117,7 @@
                         <label for="modal_inq_subject" class="block text-[11px] font-bold uppercase tracking-wider text-ink-base mb-1">
                             Subject Line <span class="text-maroon-base">*</span>
                         </label>
-                        <input type="text" id="modal_inq_subject" name="subject" required
+                        <input type="text" id="modal_inq_subject" name="subject" maxlength="200" required
                             value="{{ old('subject') }}"
                             placeholder="Brief summary of your topic or project"
                             class="w-full px-3 py-2 bg-cream-soft border border-border-card rounded-lg text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none transition-colors" />
@@ -140,7 +141,7 @@
                     <label for="modal_inq_message" class="block text-[11px] font-bold uppercase tracking-wider text-ink-base mb-1">
                         Message &amp; Project Details <span class="text-maroon-base">*</span>
                     </label>
-                    <textarea id="modal_inq_message" name="message" rows="3" required
+                    <textarea id="modal_inq_message" name="message" maxlength="5000" rows="3" required
                         placeholder="Provide relevant context regarding your invention, startup stage, timeline, or consultation needs..."
                         class="w-full px-3 py-2 bg-cream-soft border border-border-card rounded-lg text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none transition-colors leading-relaxed">{{ old('message') }}</textarea>
                 </div>

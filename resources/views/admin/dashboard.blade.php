@@ -25,6 +25,7 @@
             </svg>
             <span>Post News</span>
         </a>
+        @if ($currentAdmin->canEdit())
         <a href="{{ route('admin.events.create') }}"
             class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-green-base hover:bg-green-hover text-white text-sm font-bold transition-all shadow-xs border border-green-dark/20">
             <svg class="w-4 h-4 text-gold-light" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5">
@@ -32,6 +33,7 @@
             </svg>
             <span>Schedule Event</span>
         </a>
+        @endif
     </div>
 </div>
 
@@ -50,21 +52,21 @@
                     Action Required
                 </span>
                 <span class="text-xs font-bold text-amber-900">
-                    {{ $unread_notifications_count }} Unread Quality Review Feedback {{ $unread_notifications_count === 1 ? 'Notice' : 'Notices' }}
+                    {{ $unread_notifications_count }} Unread {{ $unread_notifications_count === 1 ? 'Notice' : 'Notices' }}
                 </span>
             </div>
             <h2 class="font-serif text-lg font-bold text-maroon-base mt-1">
-                You have review feedback waiting in the system
+                You have unread notifications
             </h2>
             <p class="text-xs text-ink-muted mt-0.5">
-                The Director or Administrators left quality notes / suggestions for you to inspect and address on published events or inquiries.
+                Open your inbox to review the latest updates.
             </p>
         </div>
     </div>
     <div class="flex flex-wrap items-center gap-2.5 shrink-0">
         <a href="{{ route('admin.notifications.index', ['filter' => 'unread']) }}"
             class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-maroon-base hover:bg-maroon-hover text-white text-xs font-bold transition-all shadow-xs">
-            <span>View All Feedback ({{ $unread_notifications_count }})</span>
+            <span>View unread ({{ $unread_notifications_count }})</span>
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
             </svg>
@@ -89,7 +91,7 @@
     <div class="flex flex-wrap items-center gap-2 shrink-0">
         <a href="{{ route('admin.events.index') }}"
             class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gold-base hover:bg-gold-hover text-maroon-dark text-xs font-bold transition-all shadow-xs">
-            <span>Review Live Activities ({{ $totalEvents }})</span>
+            <span>Review Activities ({{ $totalEvents }})</span>
         </a>
         <a href="{{ route('admin.inquiries.index') }}"
             class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-gold-light text-xs font-bold transition-all border border-gold-base/30">
@@ -110,9 +112,9 @@
         </p>
     </div>
     <div class="flex flex-wrap items-center gap-2 shrink-0">
-        <a href="{{ route('admin.events.index') }}"
+        <a href="{{ route('admin.events.index', ['approval_status' => 'pending_approval']) }}"
             class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gold-base hover:bg-gold-hover text-green-dark text-xs font-bold transition-all shadow-xs">
-            <span>Manage Activities ({{ $totalEvents }})</span>
+            <span>Pending event approvals ({{ $pendingEventsCount }})</span>
         </a>
         <a href="{{ route('admin.inquiries.index') }}"
             class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-gold-light text-xs font-bold transition-all border border-gold-base/30">
@@ -129,7 +131,7 @@
         </div>
         <h2 class="font-serif text-xl font-bold text-white">Event Scheduling &amp; Content Management</h2>
         <p class="text-xs text-cream-soft/90 max-w-xl leading-relaxed">
-            You handle day-to-day event scheduling and daily breakdowns. All activities you post go live immediately on the public website and innovation calendar without any waiting period.
+            Submit scheduled activities or historical records for Admin approval. Track your submissions in the event list.
         </p>
     </div>
     <div class="flex items-center gap-2 shrink-0">
@@ -191,7 +193,7 @@
     <!-- Card 4: Pending Inquiries -->
     <div class="bg-white border border-border-card rounded-xl p-5 shadow-xs flex items-center justify-between hover:border-gold-base transition-colors">
         <div>
-            <span class="text-xs font-semibold text-ink-muted uppercase tracking-wider block">Pending Review</span>
+            <span class="text-xs font-semibold text-ink-muted uppercase tracking-wider block">Admin decision queue</span>
             <span class="text-3xl sm:text-4xl font-bold font-serif text-maroon-base mt-1 block">{{ $pendingInquiries }}</span>
             <a href="{{ route('admin.inquiries.index', ['status' => 'pending']) }}" class="text-xs text-maroon-base hover:text-green-base font-semibold transition-colors mt-2 inline-block">Filter pending &rarr;</a>
         </div>
@@ -217,26 +219,11 @@
 
         <div class="space-y-3">
             @forelse ($recentInquiries as $inq)
-            @php
-                $badgeStyle = match($inq->status) {
-                    'approved'             => 'bg-green-base/10 text-green-base border-green-base/30',
-                    'rejected', 'declined' => 'bg-maroon-base/10 text-maroon-base border-maroon-base/30',
-                    default                => 'bg-gold-light text-gold-deep border-gold-base/30',
-                };
-                $badgeLabel = match($inq->status) {
-                    'approved'             => 'Approved',
-                    'rejected', 'declined' => 'Declined',
-                    'pending'              => 'Pending',
-                    default                => ucfirst(str_replace('_', ' ', $inq->status)),
-                };
-            @endphp
             <div class="p-4 rounded-xl border border-border-card bg-cream-soft hover:bg-white hover:border-gold-base transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                     <div class="flex flex-wrap items-center gap-2 mb-1">
                         <span class="font-bold text-sm text-ink-base">{{ $inq->full_name }}</span>
-                        <span class="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full border {{ $badgeStyle }}">
-                            {{ $badgeLabel }}
-                        </span>
+                        @include('partials.inquiry-decision-badge', ['inquiry' => $inq])
                         @if($inq->preferred_date && $inq->visit_countdown)
                         <span class="inline-flex items-center gap-1 text-[9px] font-bold px-2 py-0.5 rounded-full border {{ $inq->visit_countdown['badge'] }}" title="{{ $inq->visit_countdown['subtext'] }}">
                             <span class="w-1.5 h-1.5 rounded-full {{ $inq->visit_countdown['dot'] }}"></span>
@@ -313,7 +300,7 @@
                         </span>
                         @endif
                     </div>
-                    <a href="{{ route('admin.events.edit', $ev->id) }}" class="font-semibold text-ink-base hover:text-maroon-base block line-clamp-1 transition-colors">
+                    <a href="{{ $currentAdmin->isAdminRole() ? route('admin.events.edit', $ev->id) : route('admin.events.index', ['search' => $ev->title]) }}" class="font-semibold text-ink-base hover:text-maroon-base block line-clamp-1 transition-colors">
                         {{ $ev->title }}
                     </a>
                 </div>

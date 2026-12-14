@@ -93,7 +93,7 @@ class FeedbackNotificationTest extends TestCase
         $this->actingAs($this->staff, 'admin');
         $dashboardResponse = $this->get(route('admin.dashboard'));
         $dashboardResponse->assertStatus(200);
-        $dashboardResponse->assertSee('You have review feedback waiting in the system');
+        $dashboardResponse->assertSee('You have unread notifications');
 
         // Dropdown unread count JSON API returns 1
         $apiResponse = $this->get(route('admin.notifications.unread-count'));
@@ -168,6 +168,69 @@ class FeedbackNotificationTest extends TestCase
 
         // No emails sent for status update staying pending
         Mail::assertNothingSent();
+    }
+
+    public function test_each_role_can_filter_open_and_manage_only_its_own_notifications(): void
+    {
+        $inquiry = Inquiry::create(['full_name' => 'Visitor', 'email' => 'visitor@example.org', 'subject' => 'Meeting', 'message' => 'Question']);
+        foreach ([$this->staff, $this->admin, $this->director] as $user) {
+            $this->actingAs($user, 'admin');
+            $this->get(route('admin.notifications.index'))->assertSee('No notifications yet');
+            foreach (['Admin decision', 'Inquirer reply', 'Event feedback'] as $label) {
+                $user->notify(new \App\Notifications\FeedbackNotification([
+                    'title' => "$label for role test", 'type_label' => $label, 'item_id' => $inquiry->id,
+                    'item_type' => $label === 'Event feedback' ? 'event' : 'inquiry',
+                    'action_url' => route('admin.conversation.show', $inquiry, false),
+                ]));
+            }
+            foreach (['all' => 3, 'event' => 1, 'inquiry' => 2, 'decisions' => 1, 'replies' => 1, 'unread' => 3, 'read' => 0] as $filter => $expected) {
+                $this->get(route('admin.notifications.index', ['filter' => $filter]))->assertOk()
+                    ->assertViewHas('filter', $filter)->assertViewHas('notifications', fn ($page) => $page->total() === $expected);
+            }
+            $id = $user->notifications()->where('data->type_label', 'Admin decision')->sole()->id;
+            $other = $user->isAdminRole() ? $this->staff : $this->admin;
+            $this->actingAs($other, 'admin')->post(route('admin.notifications.open', $id))->assertNotFound();
+            $this->actingAs($user, 'admin')->post(route('admin.notifications.open', $id))
+                ->assertRedirect($user->canEdit() ? route('admin.conversation.show', $inquiry) :
+                    route('admin.inquiries.index', ['highlight_inquiry' => $inquiry->id]));
+            $this->get(route('admin.notifications.index', ['filter' => 'decisions']))->assertSee('No notifications in this view');
+            $this->post(route('admin.notifications.unread', $id))->assertRedirect();
+            $this->postJson(route('admin.notifications.read', $id))->assertJsonPath('count', 2);
+            $this->delete(route('admin.notifications.destroy', $id))->assertRedirect();
+            $this->post(route('admin.notifications.mark-all-read'))->assertRedirect();
+            $this->delete(route('admin.notifications.clear-read'))->assertRedirect();
+            $this->assertSame(0, $user->notifications()->count());
+        }
+    }
+
+    public function test_decision_color_applies_to_the_outcome_word_in_the_title(): void
+    {
+        $this->actingAs($this->staff, 'admin');
+        foreach (['declined' => 'text-red-700', 'approved' => 'text-emerald-700'] as $word => $color) {
+            $this->staff->notify(new \App\Notifications\FeedbackNotification([
+                'title' => "Booking change $word for inquiry #15",
+                'type_label' => 'Admin decision',
+            ]));
+            $this->get(route('admin.notifications.index', ['filter' => 'decisions']))
+                ->assertOk()->assertSee("Booking change <strong class=\"$color\">$word</strong> for inquiry #15", false);
+        }
+    }
+
+    public function test_opening_a_conversation_acknowledges_only_its_decision_for_the_viewer(): void
+    {
+        $inquiry = Inquiry::create(['full_name' => 'Visitor', 'email' => 'visitor@example.org', 'subject' => 'Meeting', 'message' => 'Question']);
+        foreach ([$this->admin, $this->staff] as $user) {
+            foreach ([$inquiry->id, $inquiry->id + 1] as $id) {
+                $user->notify(new \App\Notifications\FeedbackNotification(['type_label' => 'Admin decision', 'item_id' => $id]));
+            }
+        }
+        $this->actingAs($this->staff, 'admin');
+        $url = route('admin.conversation.show', $inquiry);
+        $this->getJson($url)->assertOk();
+        $this->assertSame(2, $this->staff->unreadNotifications()->count());
+        $this->get($url)->assertOk();
+        $this->assertEquals($inquiry->id + 1, $this->staff->unreadNotifications()->sole()->data['item_id']);
+        $this->assertSame(2, $this->admin->unreadNotifications()->count());
     }
 
     public function test_staff_can_view_notifications_page_and_mark_as_read(): void

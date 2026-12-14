@@ -7,6 +7,7 @@ WORKDIR /var/www/html
 RUN apt-get update && apt-get install -y \
     git \
     curl \
+    python3 \
     libpng-dev \
     libjpeg-dev \
     libfreetype6-dev \

@@ -16,7 +16,7 @@
                     </p>
                 </div>
                 <button type="button" onclick="openBookingModal()"
-                    class="inline-flex items-center gap-1.5 text-xs font-bold text-maroon-base hover:text-green-base transition-colors group self-start md:self-auto py-1 cursor-pointer">
+                    class="group inline-flex min-h-11 shrink-0 items-center gap-2 self-start rounded-xl bg-maroon-base px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-maroon-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-maroon-base md:self-auto cursor-pointer">
                     <span>Inquire / Book Activity</span>
                     <svg class="w-3.5 h-3.5 text-gold-base transition-transform group-hover:translate-x-1" fill="none"
                         stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5">
@@ -113,6 +113,10 @@
                             class="cal-filter-btn text-center px-2 py-1 rounded text-[10.5px] font-bold text-ink-muted hover:text-ink-base transition-all cursor-pointer">
                             Upcoming
                         </button>
+                        <button data-cal-filter="ongoing" type="button"
+                            class="cal-filter-btn text-center px-2 py-1 rounded text-[10.5px] font-bold text-ink-muted hover:text-ink-base transition-all cursor-pointer">
+                            Ongoing
+                        </button>
                         <button data-cal-filter="completed" type="button"
                             class="cal-filter-btn text-center px-2 py-1 rounded text-[10.5px] font-bold text-ink-muted hover:text-ink-base transition-all cursor-pointer">
                             Past
@@ -155,7 +159,7 @@
                     </span>
                 </div>
                 <div class="text-[10px] text-ink-muted/80">
-                    * Multi-day events appear cleanly on their Start Date.
+                    Multi-day events appear on each scheduled day.
                 </div>
             </div>
 
@@ -225,7 +229,7 @@
     ];
 
     // ── State ───────────────────────────────────────────────────────────────
-    const today = new Date();
+    const today = new Date("{{ today()->toDateString() }}T00:00:00");
     let curYear  = today.getFullYear();
     let curMonth = today.getMonth(); // 0-indexed (0=Jan)
     let activeFilter   = 'all';     // 'all' | 'upcoming' | 'completed'
@@ -256,14 +260,14 @@
         return div.innerHTML;
     }
 
-    // Populate Year dropdown (from min event year or current-2 up to current+5)
+    // Include every year covered by an event.
     function initYearSelect() {
         const yearsSet = new Set([curYear - 2, curYear - 1, curYear, curYear + 1, curYear + 2]);
         RAW_EVENTS.forEach(e => {
-            if (e.event_date) {
-                const y = parseInt(e.event_date.split('-')[0], 10);
-                if (!isNaN(y)) yearsSet.add(y);
-            }
+            if (!e.event_date) return;
+            const firstYear = Number(e.event_date.slice(0, 4));
+            const lastYear = Number((e.end_date || e.event_date).slice(0, 4));
+            for (let year = firstYear; year <= lastYear; year++) yearsSet.add(year);
         });
 
         const sortedYears = Array.from(yearsSet).sort((a, b) => a - b);
@@ -294,16 +298,14 @@
     }
 
     // Filter events for a given calendar date (YYYY-MM-DD)
-    // NOTE (CRITICAL RULE): Event ONLY appears on its START DATE (event_date)!
     function eventsForDate(dateStr) {
         return RAW_EVENTS.filter(e => {
-            if (!e.event_date) return false;
-            // Only place on start date:
-            if (e.event_date !== dateStr) return false;
+            if (!e.event_date || dateStr < e.event_date || dateStr > (e.end_date || e.event_date)) return false;
 
             // Status filter
             if (activeFilter === 'upcoming' && e.status !== 'upcoming') return false;
-            if (activeFilter === 'completed' && e.status !== 'completed') return false;
+            if (activeFilter === 'ongoing' && e.status !== 'ongoing') return false;
+            if (activeFilter === 'completed' && !['completed', 'past'].includes(e.status)) return false;
 
             // Category filter
             if (activeCategory !== 'all') {
@@ -372,7 +374,7 @@
         // Blank leading cells before month starts
         for (let i = 0; i < firstDay; i++) {
             const blank = document.createElement('div');
-            blank.className = 'min-h-[54px] sm:min-h-[78px] border-b border-r border-border-card/40 bg-cream-soft/30';
+            blank.className = 'h-20 sm:h-[8rem] min-w-0 border-b border-r border-border-card/40 bg-cream-soft/30';
             grid.appendChild(blank);
         }
 
@@ -386,7 +388,7 @@
 
             const cell = document.createElement('div');
             cell.className = [
-                'min-h-[54px] sm:min-h-[78px] p-1 sm:p-1.5 border-b',
+                'h-20 sm:h-[8rem] min-w-0 p-1 sm:p-1.5 border-b',
                 isLast ? '' : 'border-r',
                 'border-border-card/40 flex flex-col gap-0.5 sm:gap-1 transition-colors',
                 isToday ? 'bg-maroon-base/5 ring-1 ring-inset ring-maroon-base/20' : 'bg-white hover:bg-cream-soft/40',
@@ -416,11 +418,12 @@
             cell.appendChild(topBar);
 
             if (evs.length > 0) {
-                // Tapping anywhere on the date cell on mobile opens details for the first event
+                // A busy date opens its full schedule
                 cell.classList.add('cursor-pointer');
                 cell.addEventListener('click', (e) => {
                     if (!e.target.closest('.event-clickable-action')) {
-                        openPanel(evs[0]);
+                        if (evs.length === 1) openPanel(evs[0]);
+                        else openDayPanel(dateStr, evs);
                     }
                 });
 
@@ -429,7 +432,7 @@
                 const mobileContainer = document.createElement('div');
                 mobileContainer.className = 'sm:hidden flex flex-col gap-0.5 w-full mt-0.5 overflow-hidden';
 
-                evs.forEach(ev => {
+                evs.slice(0, 1).forEach(ev => {
                     const mobilePill = document.createElement('div');
                     mobilePill.className = `event-clickable-action flex items-center gap-1 w-full min-w-0 px-1 py-0.5 rounded text-[8px] font-bold ${getMobilePillStyle(ev.category)} cursor-pointer active:scale-95 transition-transform overflow-hidden`;
                     mobilePill.title = `${ev.category ? ev.category + ': ' : ''}${ev.title}`;
@@ -450,7 +453,7 @@
                 const desktopContainer = document.createElement('div');
                 desktopContainer.className = 'hidden sm:flex flex-1 flex-col gap-1 overflow-hidden';
 
-                evs.forEach(ev => {
+                evs.slice(0, 1).forEach(ev => {
                     const card = document.createElement('div');
                     card.className = 'event-clickable-action group text-left rounded-md p-1 sm:p-1.5 bg-cream-soft/60 hover:bg-white border border-border-card/70 hover:border-maroon-base/40 shadow-2xs hover:shadow-xs transition-all flex flex-col gap-0.5 cursor-pointer';
 
@@ -458,9 +461,8 @@
 
                     let dateSpanText = '';
                     if (ev.end_date && ev.end_date !== ev.event_date) {
-                        const startD = ev.event_date.split('-')[2];
-                        const endD   = ev.end_date.split('-')[2];
-                        dateSpanText = `${startD}–${endD}`;
+                        const day = 1 + (Date.parse(dateStr) - Date.parse(ev.event_date)) / 86400000;
+                        dateSpanText = `Day ${day}`;
                     }
 
                     card.innerHTML = `
@@ -470,7 +472,7 @@
                             </span>
                             ${dateSpanText ? `<span class="text-[7.5px] font-semibold text-ink-muted bg-white border border-border-card/60 px-1 py-0.2 rounded" title="Multi-day event">${dateSpanText}</span>` : ''}
                         </div>
-                        <div class="text-[9.5px] sm:text-[10px] font-bold text-ink-base leading-tight group-hover:text-maroon-base transition-colors line-clamp-1 sm:line-clamp-2">
+                        <div class="text-[9.5px] sm:text-[10px] font-bold text-ink-base leading-tight group-hover:text-maroon-base transition-colors line-clamp-1 sm:line-clamp-1">
                             ${escapeHtml(ev.title)}
                         </div>
                         ${ev.show_view ? `
@@ -491,6 +493,15 @@
                 });
 
                 cell.appendChild(desktopContainer);
+                if (evs.length > 1) {
+                    const more = document.createElement('button');
+                    more.type = 'button';
+                    more.className = 'event-clickable-action self-start max-w-full shrink-0 rounded-full bg-maroon-base text-white px-1 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-bold leading-tight hover:bg-maroon-hover focus-visible:outline-2 focus-visible:outline-offset-1';
+                    more.textContent = `+${evs.length - 1} more`;
+                    more.setAttribute('aria-label', `Show all ${evs.length} events on ${dateStr}`);
+                    more.addEventListener('click', () => openDayPanel(dateStr, evs));
+                    cell.appendChild(more);
+                }
             }
 
             grid.appendChild(cell);
@@ -503,16 +514,59 @@
             const fill = 7 - remainder;
             for (let i = 0; i < fill; i++) {
                 const blank = document.createElement('div');
-                blank.className = 'min-h-[54px] sm:min-h-[78px] border-b border-r border-border-card/40 bg-cream-soft/30 last:border-r-0';
+                blank.className = 'h-20 sm:h-[8rem] min-w-0 border-b border-r border-border-card/40 bg-cream-soft/30 last:border-r-0';
                 grid.appendChild(blank);
             }
         }
     }
 
     // ── Event Detail Side Panel ─────────────────────────────────────────────
+    function eventTime(ev) {
+        if (ev.start_time && ev.end_time) return `${ev.start_time} – ${ev.end_time}`;
+        if (ev.start_time) return `Starts at ${ev.start_time}`;
+        if (ev.end_time) return `Ends at ${ev.end_time}`;
+        return 'Time to be announced';
+    }
+
+    function openDayPanel(dateStr, events) {
+        const heading = document.createElement('h3');
+        heading.className = 'font-serif text-lg font-bold text-maroon-base';
+        heading.textContent = new Date(dateStr + 'T12:00:00').toLocaleDateString('en-PH', {
+            month: 'long', day: 'numeric', year: 'numeric'
+        });
+        panelBody.replaceChildren(heading);
+        events.forEach(ev => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'group block w-full rounded-xl border border-border-card p-3 text-left hover:border-maroon-base focus-visible:outline-maroon-base';
+            button.innerHTML = `
+                <span class="flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-bold uppercase tracking-wide text-ink-muted">${escapeHtml(ev.category || 'Activity')}</span>
+                    <span class="rounded-full bg-maroon-base/10 px-2 py-0.5 text-[10px] font-bold text-maroon-base">View →</span>
+                </span>
+                <strong class="mt-1 block text-sm text-ink-base break-words">${escapeHtml(ev.title)}</strong>
+                <span class="mt-1 block font-semibold text-maroon-base">${escapeHtml(eventTime(ev))}</span>
+                ${ev.venue ? `<span class="block text-ink-muted">${escapeHtml(ev.venue)}</span>` : ''}
+            `;
+            button.addEventListener('click', () => {
+                openPanel(ev);
+                const back = document.createElement('button');
+                back.type = 'button';
+                back.className = 'text-xs font-bold text-maroon-base hover:underline';
+                back.textContent = '← Back to day schedule';
+                back.addEventListener('click', () => openDayPanel(dateStr, events));
+                panelBody.prepend(back);
+                back.focus();
+            });
+            panelBody.appendChild(button);
+        });
+        showPanel();
+    }
+
     function openPanel(ev) {
         const catBadgeStyle = getCategoryStyle(ev.category);
         const statusColors = {
+            ongoing: 'bg-blue-100 text-blue-800 border-blue-200',
             upcoming:  'bg-green-100 text-green-800 border-green-200',
             completed: 'bg-gray-100 text-gray-700 border-gray-200',
             cancelled: 'bg-red-100 text-red-700 border-red-200',
@@ -548,6 +602,7 @@
                     </svg>
                     <div>
                         <span class="font-bold text-ink-base block text-[11.5px]">${escapeHtml(dateRangeDisplay)}</span>
+                        <span class="block text-ink-muted">${escapeHtml(eventTime(ev))}</span>
                         ${ev.end_date && ev.end_date !== ev.event_date ? '<span class="text-[9px] text-maroon-base font-semibold">Multi-day activity</span>' : '<span class="text-[9px] text-ink-muted">Single-day activity</span>'}
                     </div>
                 </div>
@@ -563,9 +618,7 @@
             </div>
 
             ${ev.summary ? `
-            <div class="pt-2 text-xs text-ink-base/80 leading-relaxed border-t border-border-card/60">
-                ${escapeHtml(ev.summary)}
-            </div>` : ''}
+            <div class="pt-2 text-xs text-ink-base/80 leading-relaxed border-t border-border-card/60 whitespace-pre-wrap break-words">${escapeHtml(ev.summary)}</div>` : ''}
 
             <!-- View Details Action -->
             <div class="pt-3 border-t border-border-card/60">
@@ -585,7 +638,13 @@
             </div>
         `;
 
+        showPanel();
+    }
+
+    function showPanel() {
+        panelBody.scrollTop = 0;
         panel.classList.remove('translate-x-full');
+        panelClose.focus({ preventScroll: true });
         backdrop.classList.remove('hidden');
         document.body.style.overflow = 'hidden';
     }

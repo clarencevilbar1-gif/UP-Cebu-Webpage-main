@@ -10,6 +10,7 @@ use App\Models\News;
 use App\Notifications\FeedbackNotification;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
@@ -44,7 +45,7 @@ class EventController extends Controller
             ->withCount('logs')
             ->with(['reviewer', 'approver'])
             ->when($status, function ($query, $status) {
-                $query->where('status', $status);
+                $query->withScheduleStatus($status);
             })
             ->when($category, function ($query, $category) {
                 $query->where('category', $category);
@@ -65,7 +66,7 @@ class EventController extends Controller
             ->withQueryString();
 
         // Flat array for the admin calendar JS
-        $calendarData = Event::withCount('logs')
+        $eventData = Event::withCount('logs')
             ->with(['reviewer', 'approver'])
             ->orderBy('event_date', 'asc')
             ->get()
@@ -84,7 +85,7 @@ class EventController extends Controller
                     'badge_label'          => $e->badge_label,
                     'summary'              => $e->summary,
                     'image_url'            => $e->image_url ? asset($e->image_url) : null,
-                    'status'               => $e->status,
+                    'status'               => $e->schedule_status,
                     'approval_status'      => $e->approval_status ?? 'approved',
                     'director_comments'    => $e->director_comments,
                     'reviewed_by_name'     => $e->reviewer?->full_name,
@@ -101,15 +102,19 @@ class EventController extends Controller
                     'approve_url'          => route('admin.events.approve', $e->id),
                     'review_url'           => route('admin.events.review', $e->id),
                 ];
-            })->values()->toArray();
+            });
+
+        $calendarData = $eventData->where('approval_status', 'approved')->values()->all();
+        $unpublishedReviewData = $eventData->where('approval_status', '!=', 'approved')->values()->all();
 
         $categories = $this->categories;
 
-        return view('admin.events.index', compact('eventsList', 'status', 'category', 'approvalStatus', 'search', 'calendarData', 'categories'));
+        return view('admin.events.index', compact('eventsList', 'status', 'category', 'approvalStatus', 'search', 'calendarData', 'unpublishedReviewData', 'categories'));
     }
 
     public function create(): View
     {
+        abort_unless(Auth::guard('admin')->user()->canEdit(), 403);
         $newsList = News::orderBy('published_date', 'desc')->get(['id', 'title']);
 
         return view('admin.events.form', [
@@ -137,6 +142,8 @@ class EventController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        $currentUser = Auth::guard('admin')->user();
+        abort_unless($currentUser->canEdit(), 403);
         $validated = $request->validate([
             'title'            => 'required|string|max:255',
             'category'         => 'required|string|max:50',
@@ -152,7 +159,7 @@ class EventController extends Controller
             'image_url'        => 'nullable|string|max:255',
             'description'      => 'nullable|string',
             'registration_url' => 'nullable|string|max:255',
-            'status'           => 'required|string|in:upcoming,completed,cancelled',
+            'historical'       => 'sometimes|boolean',
             'news_id'          => 'nullable|integer|exists:news,id',
         ], [
             'event_date.required'     => 'The start date is required.',
@@ -161,7 +168,18 @@ class EventController extends Controller
             'image.max'               => 'The image size may not exceed 5MB.',
         ]);
 
-        $validated['is_featured']      = $request->boolean('is_featured');
+        $lastDay = Carbon::parse($validated['end_date'] ?? $validated['event_date'])->startOfDay();
+        $historical = $request->boolean('historical');
+        if ($lastDay->lt(today()) && !$historical) {
+            return back()->withInput()->withErrors(['event_date' => 'To record a past event, confirm that it took place.']);
+        }
+        if ($historical && $lastDay->gt(today())) {
+            return back()->withInput()->withErrors(['end_date' => 'A historical event must end today or earlier.']);
+        }
+        unset($validated['historical']);
+        $validated['status'] = $historical ? 'completed' : 'upcoming';
+
+        $validated['is_featured']      = $currentUser->isAdminRole() && $request->boolean('is_featured');
         $validated['enable_view_link'] = $request->boolean('enable_view_link');
 
         if (empty($validated['badge_label']) || in_array(strtolower(trim($validated['badge_label'])), ['upcoming', 'completed', 'cancelled', 'past', strtolower(trim($validated['status'] ?? ''))])) {
@@ -186,11 +204,10 @@ class EventController extends Controller
             $validated['image_url'] = $request->input('image_url');
         }
 
-        $currentUser = Auth::guard('admin')->user();
-        // Immediately visible on public calendar - no approval waiting stage
-        $validated['approval_status'] = 'approved';
-        $validated['approved_by']     = $currentUser?->id;
-        $validated['approved_at']     = now();
+        $publish = $currentUser->isAdminRole();
+        $validated['approval_status'] = $publish ? 'approved' : 'pending_approval';
+        $validated['approved_by'] = $publish ? $currentUser->id : null;
+        $validated['approved_at'] = $publish ? now() : null;
 
         if ($validated['is_featured']) {
             Event::where('is_featured', true)->update(['is_featured' => false]);
@@ -198,21 +215,18 @@ class EventController extends Controller
 
         $event = Event::create($validated);
 
-        if ($request->has('save_and_add_details')) {
+        if ($publish && $request->has('save_and_add_details')) {
             return redirect()->route('admin.events.edit', $event->id)
                 ->with('success_message', 'Event saved! You can now add daily activity details below.');
         }
 
-        return redirect()->route('admin.events.index')->with('success_message', 'Activity/Event scheduled successfully.');
+        return redirect()->route('admin.events.index', $publish ? [] : ['approval_status' => 'pending_approval'])->with('success_message', $publish ? 'Event published.' : 'Event submitted for Admin approval.');
     }
 
     public function edit(Event $event): View|RedirectResponse
     {
         $currentUser = Auth::guard('admin')->user();
-        if ($currentUser && !$currentUser->canEdit()) {
-            return redirect()->route('admin.events.index')
-                ->with('info_message', 'As Director, please use the Feedback modal to submit review notes and recommendations.');
-        }
+        abort_unless($currentUser->isAdminRole(), 403);
 
         $event->load([
             'logs' => fn($q) => $q->orderBy('log_date', 'asc')->orderBy('sort_order', 'asc')->orderBy('id', 'asc'),
@@ -232,10 +246,7 @@ class EventController extends Controller
     public function update(Request $request, Event $event): RedirectResponse
     {
         $currentUser = Auth::guard('admin')->user();
-        if ($currentUser && !$currentUser->canEdit()) {
-            return redirect()->route('admin.events.index')
-                ->with('error_message', 'The Director provides feedback via the Review modal rather than editing content directly.');
-        }
+        abort_unless($currentUser->isAdminRole(), 403);
 
         $validated = $request->validate([
             'title'            => 'required|string|max:255',
@@ -253,9 +264,8 @@ class EventController extends Controller
             'remove_image'     => 'nullable|boolean',
             'description'      => 'nullable|string',
             'registration_url' => 'nullable|string|max:255',
-            'status'           => 'required|string|in:upcoming,completed,cancelled',
+            'status'           => 'sometimes|required|in:upcoming,completed,cancelled',
             'news_id'          => 'nullable|integer|exists:news,id',
-            'director_comments'=> 'nullable|string|max:5000',
         ], [
             'event_date.required'     => 'The start date is required.',
             'end_date.after_or_equal' => 'The end date cannot be earlier than the start date.',
@@ -263,7 +273,7 @@ class EventController extends Controller
             'image.max'               => 'The image size may not exceed 5MB.',
         ]);
 
-        $validated['is_featured']      = $request->boolean('is_featured');
+        $validated['is_featured']      = $request->boolean('is_featured', $event->is_featured);
         $validated['enable_view_link'] = $request->boolean('enable_view_link');
 
         if (empty($validated['badge_label']) || in_array(strtolower(trim($validated['badge_label'])), ['upcoming', 'completed', 'cancelled', 'past', strtolower(trim($validated['status'] ?? ''))])) {
@@ -276,6 +286,17 @@ class EventController extends Controller
         $validated['venue_type']       = !empty($validated['venue_type']) ? $validated['venue_type'] : 'in-person';
         $validated['summary']          = $validated['summary'] ?? '';
 
+        $firstDay = Carbon::parse($validated['event_date'])->toDateString();
+        $lastDay = Carbon::parse($validated['end_date'] ?? $firstDay)->toDateString();
+        if ($event->logs()->whereNotBetween('log_date', [$firstDay, $lastDay])->exists()) {
+            return back()->withInput()->withErrors(['event_date' => 'The date range must include the existing daily entries. Check their dates before rescheduling.']);
+        }
+
+        if (($validated['status'] ?? $event->status) === 'completed'
+            && Carbon::parse($validated['end_date'] ?? $validated['event_date'])->startOfDay()->gt(today())) {
+            return back()->withInput()->withErrors(['status' => 'Confirm completion only after the final scheduled date arrives.']);
+        }
+
         if ($request->boolean('remove_image')) {
             $validated['image_url'] = null;
         } elseif ($request->hasFile('image')) {
@@ -283,38 +304,6 @@ class EventController extends Controller
             $validated['image_url'] = 'storage/' . $path;
         } elseif ($request->filled('image_url')) {
             $validated['image_url'] = $request->input('image_url');
-        }
-
-        // Keep event published and live
-        $validated['approval_status'] = 'approved';
-
-        // Admin or Staff can clear or update director comments once addressed
-        if ($request->has('director_comments')) {
-            $newComments = trim($request->input('director_comments', ''));
-            $validated['director_comments'] = $newComments ?: null;
-
-            $currentUser = Auth::guard('admin')->user();
-            if ($currentUser && !empty($newComments) && $newComments !== $event->director_comments) {
-                $recipients = Admin::where('id', '!=', $currentUser->id)
-                    ->whereIn('role', ['staff', 'admin'])
-                    ->get();
-
-                $notificationData = [
-                    'title'         => 'Feedback Updated on Event: ' . ($request->input('title') ?? $event->title),
-                    'message'       => $newComments,
-                    'reviewer_name' => $currentUser->full_name,
-                    'reviewer_role' => $currentUser->role,
-                    'item_type'     => 'event',
-                    'item_id'       => $event->id,
-                    'item_title'    => $request->input('title') ?? $event->title,
-                    'action_url'    => route('admin.events.index', ['highlight_event' => $event->id, 'open_feedback' => 1]),
-                    'type_label'    => 'Event Feedback',
-                ];
-
-                foreach ($recipients as $recipient) {
-                    $recipient->notify(new FeedbackNotification($notificationData));
-                }
-            }
         }
 
         if ($event->title !== $validated['title']) {
@@ -341,9 +330,7 @@ class EventController extends Controller
     public function review(Request $request, Event $event): RedirectResponse
     {
         $currentUser = Auth::guard('admin')->user();
-        if ($currentUser && !$currentUser->canReview()) {
-            return redirect()->back()->with('error_message', 'Only the Director or Admin can provide quality feedback.');
-        }
+        abort_unless($currentUser->isDirector(), 403);
 
         $request->validate([
             'director_comments' => 'nullable|string|max:5000',
@@ -394,7 +381,7 @@ class EventController extends Controller
             return redirect()->back()->with('error_message', 'Only Administrators have permission to approve activities.');
         }
 
-        $event->update([
+        Event::whereKey($event->id)->where('approval_status', '!=', 'approved')->update([
             'approval_status' => 'approved',
             'approved_by'     => $currentUser->id,
             'approved_at'     => now(),
@@ -416,6 +403,7 @@ class EventController extends Controller
 
     public function toggleFeatured(Event $event): RedirectResponse
     {
+        abort_unless(Auth::guard('admin')->user()->isAdminRole() && $event->approval_status === 'approved', 403);
         $newState = !$event->is_featured;
 
         if ($newState) {
@@ -433,9 +421,7 @@ class EventController extends Controller
     public function storeDetail(Request $request, Event $event): RedirectResponse
     {
         $currentUser = Auth::guard('admin')->user();
-        if ($currentUser && !$currentUser->canEdit()) {
-            return redirect()->back()->with('error_message', 'The Director provides feedback rather than modifying activity records.');
-        }
+        abort_unless($currentUser->isAdminRole(), 403);
 
         $validated = $request->validate([
             'log_date'    => 'required|date',
@@ -490,9 +476,7 @@ class EventController extends Controller
     public function updateDetail(Request $request, Event $event, EventLog $detail): RedirectResponse
     {
         $currentUser = Auth::guard('admin')->user();
-        if ($currentUser && !$currentUser->canEdit()) {
-            return redirect()->back()->with('error_message', 'The Director provides feedback rather than modifying activity records.');
-        }
+        abort_unless($currentUser->isAdminRole(), 403);
 
         if ($detail->event_id !== $event->id) {
             abort(404);
@@ -545,9 +529,7 @@ class EventController extends Controller
     public function destroyDetail(Event $event, EventLog $detail): RedirectResponse
     {
         $currentUser = Auth::guard('admin')->user();
-        if ($currentUser && !$currentUser->canEdit()) {
-            return redirect()->back()->with('error_message', 'The Director provides feedback rather than modifying activity records.');
-        }
+        abort_unless($currentUser->isAdminRole(), 403);
 
         if ($detail->event_id !== $event->id) {
             abort(404);

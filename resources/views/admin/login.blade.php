@@ -165,6 +165,16 @@
             100% { box-shadow: 0 0 0 12px rgba(0, 0, 0, 0); }
         }
 
+        @media (prefers-reduced-motion: no-preference) {
+            @keyframes login-arrive {
+                from { opacity: 0.25; transform: translateY(14px); }
+                to   { opacity: 1; transform: translateY(0); }
+            }
+            .login-entrance { animation: login-arrive 600ms ease-out backwards; }
+            .login-entrance-card { animation-delay: 90ms; }
+            .login-entrance-roles { animation-delay: 180ms; }
+        }
+
         @media (prefers-reduced-motion: reduce) {
             .role-btn.role-pop,
             .role-btn.role-selected::after,
@@ -180,7 +190,7 @@
 <body class="bg-cream-bg text-ink-base min-h-screen flex flex-col items-center justify-center p-4 sm:p-6 antialiased">
 
     <!-- Brand Header -->
-    <div class="mb-8 text-center">
+    <div class="login-entrance mb-8 text-center">
         <a href="{{ route('home') }}" class="inline-flex flex-col items-center gap-3 group">
             <div class="bg-white rounded-2xl p-3 shadow-md border border-border-card transition-transform group-hover:scale-105">
                 <img src="{{ asset('assets/ttbdo-full-logo.png') }}" alt="UP Cebu TTBDO Logo" class="h-12 sm:h-14 w-auto object-contain" />
@@ -197,7 +207,7 @@
     </div>
 
     <!-- Login Card -->
-    <div class="w-full max-w-md bg-white rounded-3xl shadow-xl border border-border-card overflow-hidden">
+    <div class="login-entrance login-entrance-card w-full max-w-md bg-white rounded-3xl shadow-xl border border-border-card overflow-hidden">
         <div class="bg-maroon-dark text-white p-6 sm:p-8 text-center relative">
             <!-- Quick Login animation: role-colored bar (delete with the Quick Login section) -->
             <div id="card-accent" class="card-accent"></div>
@@ -242,7 +252,7 @@
                 <div id="role-chip" class="role-chip"></div>
             </div>
 
-            <form action="{{ route('admin.login') }}" method="POST" class="space-y-4" id="admin-login-form">
+            <form action="{{ route('admin.login') }}" method="POST" autocomplete="off" class="space-y-4" id="admin-login-form">
                 @csrf
 
                 <div>
@@ -256,8 +266,8 @@
                             </svg>
                         </div>
                         <input type="text" id="identity" name="identity" required autofocus
-                            value="{{ old('identity', 'admin@gmail.com') }}"
-                            placeholder="admin or user@up.edu.ph"
+                            value="{{ old('identity') }}"
+                            placeholder="Enter your UP mail or username"
                             class="w-full pl-10 pr-3.5 py-2.5 bg-cream-soft border border-border-card rounded-xl text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none transition-colors" />
                     </div>
                 </div>
@@ -273,8 +283,7 @@
                             </svg>
                         </div>
                         <input type="password" id="password" name="password" required
-                            value="password"
-                            placeholder="••••••••"
+                            placeholder="Enter your password"
                             class="w-full pl-10 pr-3.5 py-2.5 bg-cream-soft border border-border-card rounded-xl text-xs sm:text-sm text-ink-base focus:bg-white focus:border-maroon-base focus:outline-none transition-colors" />
                     </div>
                 </div>
@@ -307,7 +316,7 @@
     </div>
 
     <!-- Quick Credentials Hint & Role Autofill -->
-    <div class="mt-6 text-center text-xs text-ink-muted max-w-md w-full">
+    <div class="login-entrance login-entrance-roles mt-6 text-center text-xs text-ink-muted max-w-md w-full">
         <span class="block mb-2 font-bold uppercase tracking-wider text-[10.5px] text-ink-base">Quick Login by Role:</span>
         <div class="flex items-center justify-center gap-2 flex-wrap">
             <button type="button" data-role="director" onclick="selectRole(this, 'director@gmail.com', 'password')"

@@ -43,6 +43,9 @@ Route::prefix('admin')->group(function () {
         Route::post('/logout', [AdminAuthController::class, 'logout'])->name('admin.logout');
         Route::get('/', [AdminDashboardController::class, 'index'])->name('admin.dashboard');
 
+        Route::get('/settings/email', [\App\Http\Controllers\Admin\MailSenderController::class, 'edit'])->name('admin.mail-sender.edit');
+        Route::post('/settings/email', [\App\Http\Controllers\Admin\MailSenderController::class, 'update'])->name('admin.mail-sender.update');
+
         // News CRUD & Toggle
         Route::post('/news/{news}/toggle-featured', [AdminNewsController::class, 'toggleFeatured'])->name('admin.news.toggle-featured');
         Route::resource('news', AdminNewsController::class)->names('admin.news');
@@ -57,6 +60,10 @@ Route::prefix('admin')->group(function () {
         Route::resource('events', AdminEventController::class)->names('admin.events');
 
         // Inquiries Management & Approvals
+        Route::post('/inquiries/{inquiry}/schedule-change', [\App\Http\Controllers\Admin\ScheduleChangeController::class, 'update'])->name('admin.conversation.schedule');
+        Route::get('/inquiries/{inquiry}/conversation', [\App\Http\Controllers\Admin\ConversationController::class, 'show'])->name('admin.conversation.show');
+        Route::post('/inquiries/{inquiry}/coordination', [\App\Http\Controllers\Admin\ConversationController::class, 'coordinate'])->name('admin.conversation.coordinate');
+        Route::post('/inquiries/{inquiry}/conversation', [\App\Http\Controllers\Admin\ConversationController::class, 'update'])->name('admin.conversation.update');
         Route::post('/inquiries/{inquiry}/approve', [AdminInquiryController::class, 'approve'])->name('admin.inquiries.approve');
         Route::post('/inquiries/{inquiry}/decline', [AdminInquiryController::class, 'decline'])->name('admin.inquiries.decline');
         Route::post('/inquiries/{inquiry}/review', [AdminInquiryController::class, 'review'])->name('admin.inquiries.review');
@@ -71,6 +78,7 @@ Route::prefix('admin')->group(function () {
         Route::get('/notifications/unread-count', [AdminNotificationController::class, 'unreadCount'])->name('admin.notifications.unread-count');
         Route::post('/notifications/mark-all-read', [AdminNotificationController::class, 'markAllAsRead'])->name('admin.notifications.mark-all-read');
         Route::delete('/notifications/clear-read', [AdminNotificationController::class, 'clearRead'])->name('admin.notifications.clear-read');
+        Route::post('/notifications/{id}/open', [AdminNotificationController::class, 'open'])->name('admin.notifications.open');
         Route::post('/notifications/{id}/read', [AdminNotificationController::class, 'markAsRead'])->name('admin.notifications.read');
         Route::post('/notifications/{id}/unread', [AdminNotificationController::class, 'markAsUnread'])->name('admin.notifications.unread');
         Route::delete('/notifications/{id}', [AdminNotificationController::class, 'destroy'])->name('admin.notifications.destroy');

@@ -39,12 +39,15 @@
                     {{ $event->category }}
                 </span>
                 <span class="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full
-                    {{ $event->status === 'upcoming'  ? 'bg-green-100 text-green-800'  :
-                      ($event->status === 'completed' ? 'bg-gray-100 text-gray-600'   :
-                                                        'bg-red-100 text-red-700') }}">
-                    {{ ucfirst($event->status) }}
+                    {{ match ($event->schedule_status) {
+                        'upcoming' => 'bg-green-100 text-green-800',
+                        'ongoing' => 'bg-blue-100 text-blue-800',
+                        'cancelled' => 'bg-red-100 text-red-700',
+                        default => 'bg-gray-100 text-gray-600',
+                    } }}">
+                    {{ ucfirst($event->schedule_status) }}
                 </span>
-                @if($event->badge_label && !in_array(strtolower(trim($event->badge_label)), ['upcoming', 'completed', 'cancelled', 'past', strtolower(trim($event->status)), strtolower(trim($event->category))]))
+                @if($event->badge_label && !in_array(strtolower(trim($event->badge_label)), ['upcoming', 'completed', 'cancelled', 'past', strtolower(trim($event->schedule_status)), strtolower(trim($event->category))]))
                 <span class="bg-gold-light text-gold-deep text-[10px] font-bold tracking-wider uppercase px-2.5 py-0.5 rounded-full">
                     {{ $event->badge_label }}
                 </span>
@@ -79,9 +82,7 @@
             </div>
 
             @if($event->summary)
-            <div class="mt-4 pt-4 border-t border-border-card/40 text-xs sm:text-sm text-ink-muted leading-relaxed">
-                {{ $event->summary }}
-            </div>
+            <div class="mt-4 pt-4 border-t border-border-card/40 text-xs sm:text-sm text-ink-muted leading-relaxed whitespace-pre-wrap break-words">{{ $event->summary }}</div>
             @endif
 
 
@@ -172,7 +173,7 @@
                 <span>Back to Monthly Calendar</span>
             </a>
 
-            @if(Auth::guard('admin')->check())
+            @if(Auth::guard('admin')->user()?->isAdminRole())
             <a href="{{ route('admin.events.edit', $event->id) }}"
                 class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-gold-light border border-gold-base/40 text-gold-deep text-xs font-bold hover:bg-gold-base hover:text-maroon-dark transition-colors w-full sm:w-auto">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">

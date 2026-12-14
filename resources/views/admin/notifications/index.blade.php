@@ -3,7 +3,20 @@
 @section('title', 'Feedback & Notifications Center')
 
 @section('content')
-<div class="max-w-4xl mx-auto space-y-5">
+@php
+    $tabs = [
+        'all' => ['All', $stats['total']],
+        'unread' => ['Unread', $stats['unread']],
+        'event' => ['Events', $stats['event_feedback']],
+        'inquiry' => ['Inquiries', $stats['inquiry_feedback']],
+        'decisions' => ['Unread decisions', $stats['decisions']],
+        'replies' => ['Unread visitor replies', $stats['replies']],
+        'read' => ['Read archive', $stats['total'] - $stats['unread']],
+    ];
+@endphp
+<div id="notification-inbox" class="max-w-4xl mx-auto space-y-5">
+    <input type="hidden" id="inbox-total-unread" value="{{ $stats['unread'] }}">
+    <input type="hidden" id="inbox-unread-replies" value="{{ $stats['replies'] }}">
 
     <!-- Header & Action Row -->
     <div class="bg-white rounded-2xl p-5 sm:p-6 border border-border-card shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -20,7 +33,7 @@
                 <span>Feedback &amp; Notifications</span>
             </h1>
             <p class="text-xs sm:text-sm text-ink-muted mt-1 max-w-xl">
-                Internal review comments and quality notes — stored strictly in-system with no external emails.
+                Review visitor replies, booking decisions, and feedback from your team.
             </p>
         </div>
 
@@ -62,7 +75,7 @@
             class="p-3 sm:p-3.5 rounded-xl border {{ $filter === 'unread' ? 'border-gold-base bg-gold-light/40 ring-2 ring-gold-base/50' : 'border-border-card bg-white hover:bg-cream-soft/60' }} transition-all shadow-2xs">
             <div class="flex items-center justify-between">
                 <span class="text-[10.5px] font-bold uppercase tracking-wider text-ink-muted">Unread</span>
-                <span class="w-2 h-2 rounded-full {{ ($stats['unread'] ?? 0) > 0 ? 'bg-gold-base animate-ping' : 'bg-stone-300' }}"></span>
+                <span class="w-2 h-2 rounded-full {{ ($stats['unread'] ?? 0) > 0 ? 'bg-gold-base motion-safe:animate-ping' : 'bg-stone-300' }}"></span>
             </div>
             <div class="text-xl sm:text-2xl font-black font-serif text-maroon-base mt-1.5">
                 {{ $stats['unread'] ?? 0 }}
@@ -122,34 +135,15 @@
         </a>
     </div>
 
-    <!-- Filter Navigation Tabs -->
-    <div class="flex items-center gap-1.5 border-b border-border-card pb-2.5 overflow-x-auto text-xs font-bold scrollbar-none">
-        <a href="{{ route('admin.notifications.index', ['filter' => 'all']) }}"
-            class="px-3 py-1 rounded-lg transition-all {{ $filter === 'all' ? 'bg-maroon-base text-white shadow-2xs' : 'bg-white text-ink-muted hover:text-ink-base border border-border-card' }}">
-            All ({{ $stats['total'] ?? 0 }})
-        </a>
-        <a href="{{ route('admin.notifications.index', ['filter' => 'unread']) }}"
-            class="px-3 py-1 rounded-lg transition-all flex items-center gap-1.5 {{ $filter === 'unread' ? 'bg-maroon-base text-white shadow-2xs' : 'bg-white text-ink-muted hover:text-ink-base border border-border-card' }}">
-            <span>Unread</span>
-            @if(($stats['unread'] ?? 0) > 0)
-            <span class="px-1.5 py-0.2 rounded-full text-[10px] {{ $filter === 'unread' ? 'bg-gold-base text-maroon-dark' : 'bg-amber-100 text-amber-800' }}">
-                {{ $stats['unread'] }}
-            </span>
-            @endif
-        </a>
-        <a href="{{ route('admin.notifications.index', ['filter' => 'event']) }}"
-            class="px-3 py-1 rounded-lg transition-all {{ $filter === 'event' ? 'bg-maroon-base text-white shadow-2xs' : 'bg-white text-ink-muted hover:text-ink-base border border-border-card' }}">
-            Events ({{ $stats['event_feedback'] ?? 0 }})
-        </a>
-        <a href="{{ route('admin.notifications.index', ['filter' => 'inquiry']) }}"
-            class="px-3 py-1 rounded-lg transition-all {{ $filter === 'inquiry' ? 'bg-amber-800 text-white shadow-2xs' : 'bg-white text-ink-muted hover:text-ink-base border border-border-card' }}">
-            Inquiries ({{ $stats['inquiry_feedback'] ?? 0 }})
-        </a>
-        <a href="{{ route('admin.notifications.index', ['filter' => 'read']) }}"
-            class="px-3 py-1 rounded-lg transition-all {{ $filter === 'read' ? 'bg-maroon-base text-white shadow-2xs' : 'bg-white text-ink-muted hover:text-ink-base border border-border-card' }}">
-            Read Archive
-        </a>
-    </div>
+    <nav aria-label="Notification filters" class="flex flex-wrap items-center gap-1.5 border-b border-border-card pb-2.5 text-xs font-bold">
+        @foreach($tabs as $key => [$label, $count])
+            <a href="{{ route('admin.notifications.index', ['filter' => $key]) }}"
+               @if($filter === $key) aria-current="page" @endif
+               class="px-3 py-1 rounded-lg border transition-colors {{ $filter === $key ? 'bg-maroon-base text-white border-maroon-base shadow-2xs' : 'bg-white text-ink-muted border-border-card hover:bg-cream-soft hover:text-maroon-base' }}">
+                {{ $label }} ({{ $count }})
+            </a>
+        @endforeach
+    </nav>
 
     <!-- Notification Feed List -->
     @if($notifications->count() > 0)
@@ -159,11 +153,18 @@
             $data = is_array($notification->data) ? $notification->data : (json_decode($notification->data, true) ?? []);
             $isUnread = $notification->read_at === null;
             $itemType = $data['item_type'] ?? 'general';
-            $reviewerRole = $data['reviewer_role'] ?? 'director';
+            $label = $data['type_label'] ?? 'Feedback';
+            $title = $data['title'] ?? 'Notification';
+            $parts = $label === 'Admin decision'
+                ? preg_split('/\b(approved|declined)\b/i', $title, 2, PREG_SPLIT_DELIM_CAPTURE)
+                : [$title];
+            $reviewerRole = $label === 'Inquirer reply' ? 'visitor' : ($data['reviewer_role'] ?? 'system');
             $roleLabel = match($reviewerRole) {
                 'director' => 'Director (Quality Review)',
                 'admin'    => 'Administrator',
-                default    => 'Staff Member',
+                'staff'    => 'Staff Member',
+                'visitor'  => 'Visitor',
+                default    => 'System',
             };
             $roleBadgeColor = match($reviewerRole) {
                 'director' => 'bg-gold-light text-maroon-dark font-black border border-gold-base/50',
@@ -201,7 +202,7 @@
                                 </span>
                                 @if($isUnread)
                                 <span class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-gold-base/20 text-maroon-dark border border-gold-base/40">
-                                    <span class="w-1.5 h-1.5 rounded-full bg-gold-deep animate-ping"></span>
+                                    <span class="w-1.5 h-1.5 rounded-full bg-gold-deep motion-safe:animate-ping"></span>
                                     New
                                 </span>
                                 @endif
@@ -236,8 +237,12 @@
 
                 <!-- Subject Title & Target Context -->
                 <div>
-                    <h2 class="font-serif text-sm sm:text-base font-bold text-maroon-base leading-snug">
-                        {{ $data['title'] ?? 'Review Feedback' }}
+                    <h2 class="font-serif text-sm sm:text-base font-bold {{ count($parts) === 3 ? 'text-ink-base' : 'text-maroon-base' }} leading-snug">
+                        @if(count($parts) === 3)
+                            {{ $parts[0] }}<strong class="{{ strtolower($parts[1]) === 'declined' ? 'text-red-700' : 'text-emerald-700' }}">{{ $parts[1] }}</strong>{{ $parts[2] }}
+                        @else
+                            {{ $title }}
+                        @endif
                     </h2>
                     @if(!empty($data['item_title']) && !str_contains($data['title'] ?? '', $data['item_title']))
                     <p class="text-xs text-ink-muted mt-0.5">
@@ -246,28 +251,30 @@
                     @endif
                 </div>
 
-                <!-- Feedback Message Callout Box -->
+                @if(!empty($data['message']) && $label !== 'Inquirer reply')
                 <div class="rounded-lg border-l-4 border-l-gold-base border border-amber-200/70 bg-amber-50/50 p-3 sm:p-3.5">
                     <div class="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-amber-900 mb-1">
                         <svg class="w-3.5 h-3.5 text-gold-deep shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" />
                         </svg>
-                        <span>Quality Reviewer Comments:</span>
+                        <span>{{ in_array($label, ['Admin decision', 'Decision requested']) ? 'Booking details' : 'Comments' }}</span>
                     </div>
                     <p class="text-xs sm:text-sm text-ink-base leading-relaxed whitespace-pre-line font-normal">{{ trim($data['message'] ?? 'No written comment provided.') }}</p>
                 </div>
+
+                @endif
 
                 <!-- Card Footer & Action Buttons -->
                 <div class="pt-2 border-t border-border-card/50 flex flex-wrap items-center justify-between gap-2.5 text-xs">
                     <div class="flex items-center gap-2">
                         @if(!empty($data['action_url']) && $data['action_url'] !== '#')
-                        <a href="{{ $data['action_url'] }}"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-maroon-base hover:bg-maroon-hover text-white font-bold text-xs transition-colors shadow-2xs">
-                            <span>Open &amp; Review Activity</span>
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" />
-                            </svg>
-                        </a>
+                        <form action="{{ route('admin.notifications.open', $notification->id) }}" method="POST">
+                            @csrf
+                            <button class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-maroon-base hover:bg-maroon-hover text-white font-bold text-xs transition-colors shadow-2xs cursor-pointer">
+                                {{ auth('admin')->user()->canEdit() && str_ends_with(parse_url($data['action_url'], PHP_URL_PATH) ?? '', '/conversation') ? 'Open conversation' : ($itemType === 'event' ? 'View event' : 'View inquiry') }}
+                                @include('partials.action-arrow')
+                            </button>
+                        </form>
                         @endif
 
                         @if($isUnread)
@@ -294,7 +301,7 @@
 
                     <div class="text-[11px] text-ink-muted flex items-center gap-1.5">
                         <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                        <span>Internal Portal Notification &bull; No Email Sent</span>
+                        <span>Internal notification</span>
                     </div>
                 </div>
             </div>
@@ -316,10 +323,10 @@
             </svg>
         </div>
         <h3 class="font-serif text-xl font-bold text-maroon-base">
-            No Feedback Notifications in this View
+            {{ $stats['total'] ? 'No notifications in this view' : 'No notifications yet' }}
         </h3>
         <p class="text-xs sm:text-sm text-ink-muted max-w-md mx-auto mt-1.5">
-            When the Director or Administrators submit review notes on published events or incoming inquiries, they will appear here in real time.
+            @if($stats['total'])<a class="underline" href="{{ route('admin.notifications.index') }}">View all notifications</a>@endif
         </p>
         <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
             <a href="{{ route('admin.events.index') }}" class="px-4 py-2 rounded-xl bg-maroon-base text-white text-xs font-bold hover:bg-maroon-hover transition-colors">
@@ -334,3 +341,40 @@
 
 </div>
 @endsection
+
+@push('scripts')
+<script>
+(() => {
+    const inbox = document.getElementById('notification-inbox');
+    let loading = false;
+    async function refreshInbox() {
+        if (document.hidden || loading) return;
+        loading = true;
+        try {
+            const response = await fetch(location.href, {cache: 'no-store'});
+            if (!response.ok) return;
+            const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const next = page.getElementById('notification-inbox');
+            if (!next) return;
+            const total = Number(page.getElementById('inbox-total-unread')?.value);
+            const replies = Number(page.getElementById('inbox-unread-replies')?.value);
+            if (inbox.innerHTML !== next.innerHTML && !inbox.contains(document.activeElement)) {
+                inbox.replaceChildren(...Array.from(next.childNodes));
+            }
+            if (Number.isFinite(total)) updateNotificationCounters(total);
+            if (Number.isFinite(replies)) updateReplyCount(replies);
+            const list = document.getElementById('notif-dropdown-list');
+            const freshList = page.getElementById('notif-dropdown-list');
+            if (freshList && list && !list.contains(document.activeElement) && list.innerHTML !== freshList.innerHTML) {
+                list.replaceChildren(...Array.from(freshList.childNodes));
+            }
+        } finally {
+            loading = false;
+        }
+    }
+    const refresh = () => refreshInbox().catch(() => {});
+    setInterval(refresh, 15000);
+    document.addEventListener('visibilitychange', refresh);
+})();
+</script>
+@endpush

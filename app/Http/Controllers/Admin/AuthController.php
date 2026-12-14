@@ -24,17 +24,18 @@ class AuthController extends Controller
 
     public function login(Request $request): JsonResponse|RedirectResponse
     {
-        $identity = trim($request->input('identity', ''));
+        $identity = $request->input('identity');
+        $identity = is_string($identity) ? trim($identity) : '';
         $password = $request->input('password', '');
         $remember = $request->boolean('remember', false);
         $isAjax   = $request->ajax() || $request->expectsJson() || $request->filled('ajax_login');
 
-        if (empty($identity) || empty($password)) {
+        if ($identity === '' || !is_string($password) || $password === '') {
             $msg = 'Please enter both your email/username and password.';
             if ($isAjax) {
                 return response()->json(['success' => false, 'message' => $msg], 422);
             }
-            return back()->withInput()->withErrors(['identity' => $msg]);
+            return back()->withInput(['identity' => $identity])->withErrors(['identity' => $msg]);
         }
 
         $admin = Admin::where('email', $identity)
@@ -65,7 +66,7 @@ class AuthController extends Controller
             return response()->json(['success' => false, 'message' => $errorMsg], 401);
         }
 
-        return back()->withInput()->withErrors(['identity' => $errorMsg]);
+        return back()->withInput(['identity' => $identity])->withErrors(['identity' => $errorMsg]);
     }
 
     public function logout(Request $request): RedirectResponse

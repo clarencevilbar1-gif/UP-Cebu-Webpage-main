@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\News;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class NewsController extends Controller
@@ -71,9 +72,6 @@ class NewsController extends Controller
         $validated['is_published'] = $request->boolean('is_published');
         $validated['slug'] = News::generateUniqueSlug($validated['title']);
 
-        if ($validated['is_featured']) {
-            News::where('is_featured', true)->update(['is_featured' => false]);
-        }
 
         if ($request->hasFile('image')) {
             $path = $request->file('image')->store('news/covers', 'public');
@@ -84,7 +82,12 @@ class NewsController extends Controller
             $validated['image_url'] = 'assets/hero-campus.jpg';
         }
 
-        News::create($validated);
+        DB::transaction(function () use ($validated) {
+            if ($validated['is_featured']) {
+                News::where('is_featured', true)->update(['is_featured' => false]);
+            }
+            News::create($validated);
+        });
 
         return redirect()->route('admin.news.index')->with('success_message', 'News article posted successfully.');
     }
@@ -125,9 +128,6 @@ class NewsController extends Controller
             $validated['slug'] = News::generateUniqueSlug($validated['title'], $news->id);
         }
 
-        if ($validated['is_featured']) {
-            News::where('id', '!=', $news->id)->where('is_featured', true)->update(['is_featured' => false]);
-        }
 
         if ($request->boolean('remove_image')) {
             $validated['image_url'] = 'assets/hero-campus.jpg';
@@ -140,7 +140,12 @@ class NewsController extends Controller
             unset($validated['image_url']);
         }
 
-        $news->update($validated);
+        DB::transaction(function () use ($news, $validated) {
+            if ($validated['is_featured']) {
+                News::where('id', '!=', $news->id)->where('is_featured', true)->update(['is_featured' => false]);
+            }
+            $news->update($validated);
+        });
 
         return redirect()->route('admin.news.index')->with('success_message', 'News article updated successfully.');
     }
