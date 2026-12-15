@@ -158,7 +158,9 @@
             $parts = $label === 'Admin decision'
                 ? preg_split('/\b(approved|declined)\b/i', $title, 2, PREG_SPLIT_DELIM_CAPTURE)
                 : [$title];
-            $reviewerRole = $label === 'Inquirer reply' ? 'visitor' : ($data['reviewer_role'] ?? 'system');
+            $isReply = $label === 'Inquirer reply';
+            $preview = $isReply ? ($previews[$data['item_id'] ?? 0][$data['message_id'] ?? 0] ?? '') : '';
+            $reviewerRole = $isReply ? 'visitor' : ($data['reviewer_role'] ?? 'system');
             $roleLabel = match($reviewerRole) {
                 'director' => 'Director (Quality Review)',
                 'admin'    => 'Administrator',
@@ -238,7 +240,9 @@
                 <!-- Subject Title & Target Context -->
                 <div>
                     <h2 class="font-serif text-sm sm:text-base font-bold {{ count($parts) === 3 ? 'text-ink-base' : 'text-maroon-base' }} leading-snug">
-                        @if(count($parts) === 3)
+                        @if($isReply && preg_match('/^New reply to inquiry (#\d+)$/i', $title, $reference))
+                            <strong style="color:#08655e">New reply</strong> <span class="text-ink-base">to inquiry</span> {{ $reference[1] }}
+                        @elseif(count($parts) === 3)
                             {{ $parts[0] }}<strong class="{{ strtolower($parts[1]) === 'declined' ? 'text-red-700' : 'text-emerald-700' }}">{{ $parts[1] }}</strong>{{ $parts[2] }}
                         @else
                             {{ $title }}
@@ -246,12 +250,14 @@
                     </h2>
                     @if(!empty($data['item_title']) && !str_contains($data['title'] ?? '', $data['item_title']))
                     <p class="text-xs text-ink-muted mt-0.5">
-                        Target Record: <strong class="text-ink-base font-medium">{{ $data['item_title'] }}</strong>
+                        {{ $isReply ? 'Subject' : 'Target Record' }} · <strong class="text-ink-base font-medium">{{ $data['item_title'] }}</strong>
                     </p>
                     @endif
                 </div>
 
-                @if(!empty($data['message']) && $label !== 'Inquirer reply')
+                @if($preview !== '')
+                <blockquote aria-label="Visitor reply preview" dir="auto" style="background:#f1f9f7;border-left:3px solid #198479;border-radius:.45rem;padding:.65rem .9rem;color:#203d39;line-height:1.55;overflow-wrap:anywhere">{{ $preview }}</blockquote>
+                @elseif(!empty($data['message']) && !$isReply)
                 <div class="rounded-lg border-l-4 border-l-gold-base border border-amber-200/70 bg-amber-50/50 p-3 sm:p-3.5">
                     <div class="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-amber-900 mb-1">
                         <svg class="w-3.5 h-3.5 text-gold-deep shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -271,7 +277,7 @@
                         <form action="{{ route('admin.notifications.open', $notification->id) }}" method="POST">
                             @csrf
                             <button class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-maroon-base hover:bg-maroon-hover text-white font-bold text-xs transition-colors shadow-2xs cursor-pointer">
-                                {{ auth('admin')->user()->canEdit() && str_ends_with(parse_url($data['action_url'], PHP_URL_PATH) ?? '', '/conversation') ? 'Open conversation' : ($itemType === 'event' ? 'View event' : 'View inquiry') }}
+                                {{ auth('admin')->user()->canEdit() && ($label === 'Decision requested' || str_ends_with(parse_url($data['action_url'], PHP_URL_PATH) ?? '', '/conversation')) ? 'Open conversation' : ($itemType === 'event' ? 'View event' : 'View inquiry') }}
                                 @include('partials.action-arrow')
                             </button>
                         </form>

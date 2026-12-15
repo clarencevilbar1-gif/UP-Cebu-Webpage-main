@@ -103,25 +103,13 @@
         }
         .role-btn.role-dim { opacity: 0.55; }
         .role-btn.role-dim:hover { opacity: 1; }
-        .role-btn.role-pop { animation: role-pop 0.38s ease-out; }
-
-        @keyframes role-pop {
-            0%   { transform: scale(1); }
-            40%  { transform: scale(1.09); }
-            100% { transform: scale(1); }
-        }
         @keyframes role-check-in {
             0%   { transform: scale(0); }
             100% { transform: scale(1); }
         }
 
-        /* "Signing in as ..." chip that slides in above the form */
-        .role-chip-wrap {
-            max-height: 0;
-            overflow: hidden;
-            transition: max-height 0.3s ease, margin-bottom 0.3s ease;
-        }
-        .role-chip-wrap.open { max-height: 3rem; margin-bottom: 1rem; }
+        .role-chip-wrap { display: none; }
+        .role-chip-wrap.open { display: block; margin-bottom: 1rem; }
         .role-chip {
             display: inline-flex;
             align-items: center;
@@ -134,14 +122,8 @@
             font-size: 0.75rem;
             font-weight: 600;
         }
-        .role-chip.chip-in { animation: chip-in 0.38s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
         .role-chip-dot { width: 0.5rem; height: 0.5rem; border-radius: 9999px; background: var(--chip-text, currentColor); }
-        @keyframes chip-in {
-            0%   { opacity: 0; transform: translateY(-8px) scale(0.96); }
-            100% { opacity: 1; transform: translateY(0) scale(1); }
-        }
 
-        /* Role-colored bar that sweeps across the top of the card */
         .card-accent {
             position: absolute;
             top: 0;
@@ -149,20 +131,6 @@
             right: 0;
             height: 4px;
             background: var(--accent, transparent);
-            transform: scaleX(0);
-            transform-origin: left;
-        }
-        .card-accent.sweep { animation: accent-sweep 0.5s ease-out forwards; }
-        @keyframes accent-sweep {
-            0%   { transform: scaleX(0); }
-            100% { transform: scaleX(1); }
-        }
-
-        /* Gentle pulse on the Login button once the details are filled in */
-        .cta-pulse { animation: cta-pulse 1.1s ease-out 2; }
-        @keyframes cta-pulse {
-            0%   { box-shadow: 0 0 0 0 var(--accent-soft, rgba(212, 160, 23, 0.55)); }
-            100% { box-shadow: 0 0 0 12px rgba(0, 0, 0, 0); }
         }
 
         @media (prefers-reduced-motion: no-preference) {
@@ -173,16 +141,16 @@
             .login-entrance { animation: login-arrive 600ms ease-out backwards; }
             .login-entrance-card { animation-delay: 90ms; }
             .login-entrance-roles { animation-delay: 180ms; }
+            .login-entrance-card.role-refresh { animation: role-refresh 260ms ease-out; }
+            @keyframes role-refresh {
+                from { opacity: .45; transform: translateY(6px) scale(.975); }
+                70%  { opacity: 1; transform: scale(1.005); }
+                to   { opacity: 1; transform: none; }
+            }
         }
 
         @media (prefers-reduced-motion: reduce) {
-            .role-btn.role-pop,
-            .role-btn.role-selected::after,
-            .role-chip.chip-in,
-            .card-accent.sweep,
-            .cta-pulse { animation: none; }
-            .card-accent.sweep { transform: scaleX(1); }
-            .role-chip-wrap { transition: none; }
+            .role-btn.role-selected::after { animation: none; }
         }
     </style>
     <!-- ============ /QUICK LOGIN ANIMATION: styles ============ -->
@@ -338,73 +306,43 @@
     <script>
     // Colors per role: "accent" shows on the dark maroon header, "ring" and "chip" on the light parts
     const QUICK_ROLES = {
-        director: { label: 'Director', sub: 'Reviewer / Comments',      accent: '#D4A017', ring: '#D4A017', chipBg: '#FBF3DC', chipText: '#7A5C00', chipBorder: '#E9D28A', pulse: 'rgba(212, 160, 23, 0.55)' },
-        admin:    { label: 'Admin',    sub: 'Approver / Edit',          accent: '#E26D6F', ring: '#7B1113', chipBg: '#FBEAEA', chipText: '#7B1113', chipBorder: '#E8B4B5', pulse: 'rgba(123, 17, 19, 0.45)' },
-        staff:    { label: 'Staff',    sub: 'Full Access / Operations', accent: '#34D399', ring: '#014421', chipBg: '#E6F4EC', chipText: '#014421', chipBorder: '#A9D8BD', pulse: 'rgba(1, 68, 33, 0.45)' }
+        director: { label: 'Director', sub: 'Reviewer / Comments',      accent: '#D4A017', ring: '#D4A017', chipBg: '#FBF3DC', chipText: '#7A5C00', chipBorder: '#E9D28A' },
+        admin:    { label: 'Admin',    sub: 'Approver / Edit',          accent: '#E26D6F', ring: '#7B1113', chipBg: '#FBEAEA', chipText: '#7B1113', chipBorder: '#E8B4B5' },
+        staff:    { label: 'Staff',    sub: 'Full Access / Operations', accent: '#34D399', ring: '#014421', chipBg: '#E6F4EC', chipText: '#014421', chipBorder: '#A9D8BD' }
     };
 
-    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const loginCard = document.querySelector('.login-entrance-card');
     const identityInput = document.getElementById('identity');
     const passwordInput = document.getElementById('password');
-    const loginForm = document.getElementById('admin-login-form');
     const loginBtn = document.getElementById('login-submit-btn');
     const roleButtons = document.querySelectorAll('.role-btn');
     const chipWrap = document.getElementById('role-chip-wrap');
     const chip = document.getElementById('role-chip');
     const cardAccent = document.getElementById('card-accent');
 
-    let typingToken = 0;   // a new click cancels any typing that is still running
-    let isTyping = false;
-
-    // Restart a CSS animation class on an element
-    function replay(el, cls) {
-        el.classList.remove(cls);
-        void el.offsetWidth;
-        el.classList.add(cls);
-    }
-
-    // Types text into an input one letter at a time; resolves false if a newer click interrupted it
-    function typeInto(input, text, speed) {
-        return new Promise(function (resolve) {
-            const token = typingToken;
-            let i = 0;
-            input.value = '';
-            (function step() {
-                if (token !== typingToken) { resolve(false); return; }
-                if (i >= text.length) { resolve(true); return; }
-                input.value += text.charAt(i++);
-                setTimeout(step, speed);
-            })();
-        });
-    }
-
     function clearRoleSelection() {
-        typingToken++;
-        isTyping = false;
         roleButtons.forEach(function (b) {
-            b.classList.remove('role-selected', 'role-dim', 'role-pop');
+            b.classList.remove('role-selected', 'role-dim');
             b.setAttribute('aria-pressed', 'false');
         });
         chipWrap.classList.remove('open');
-        cardAccent.classList.remove('sweep');
+        cardAccent.style.removeProperty('--accent');
     }
 
-    async function selectRole(btn, email, pass) {
+    function selectRole(btn, email, pass) {
         const role = QUICK_ROLES[btn.dataset.role];
-        const token = ++typingToken;
+        identityInput.value = email;
+        passwordInput.value = pass;
 
-        // 1. The clicked button pops and gets a ring + check badge; the others fade back
         roleButtons.forEach(function (b) {
             const isThis = b === btn;
             b.classList.toggle('role-selected', isThis);
             b.classList.toggle('role-dim', !isThis);
-            b.classList.remove('role-pop');
             b.setAttribute('aria-pressed', isThis ? 'true' : 'false');
         });
         btn.style.setProperty('--role-ring', role.ring);
-        replay(btn, 'role-pop');
+        cardAccent.style.setProperty('--accent', role.accent);
 
-        // 2. "Signing in as ..." chip slides in
         chip.style.setProperty('--chip-bg', role.chipBg);
         chip.style.setProperty('--chip-text', role.chipText);
         chip.style.setProperty('--chip-border', role.chipBorder);
@@ -418,39 +356,14 @@
         chip.appendChild(dot);
         chip.appendChild(label);
         chipWrap.classList.add('open');
-        replay(chip, 'chip-in');
 
-        // 3. Role-colored bar sweeps across the top of the card
-        cardAccent.style.setProperty('--accent', role.accent);
-        replay(cardAccent, 'sweep');
-
-        // 4. The details fill in letter by letter (instantly if the system prefers reduced motion)
-        loginBtn.classList.remove('cta-pulse');
-        if (reduceMotion) {
-            identityInput.value = email;
-            passwordInput.value = pass;
-        } else {
-            isTyping = true;
-            const emailDone = await typeInto(identityInput, email, 22);
-            if (!emailDone) return;
-            const passDone = await typeInto(passwordInput, pass, 40);
-            if (!passDone) return;
-            isTyping = false;
-        }
-        if (token !== typingToken) return;
-
-        // 5. Nudge the Login button, ready for Enter
-        loginBtn.style.setProperty('--accent-soft', role.pulse);
-        replay(loginBtn, 'cta-pulse');
+        // Replay the card entrance even when the same role is selected again.
+        loginCard.classList.remove('role-refresh');
+        void loginCard.offsetWidth;
+        loginCard.classList.add('role-refresh');
         loginBtn.focus({ preventScroll: true });
     }
 
-    // Do not submit half-typed details
-    loginForm.addEventListener('submit', function (e) {
-        if (isTyping) e.preventDefault();
-    });
-
-    // Typing in the email box by hand means no quick role is selected any more
     identityInput.addEventListener('input', clearRoleSelection);
     </script>
     <!-- ============ /QUICK LOGIN ANIMATION: script ============ -->

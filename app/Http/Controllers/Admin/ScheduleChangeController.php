@@ -76,6 +76,7 @@ class ScheduleChangeController extends Controller
                 $changes->where('id', $last->id)->update(['status' => $status, 'decided_by' => $user->id, 'updated_at' => now()]);
                 $change = $last;
                 $title = "Booking change $status";
+                $record->handOffAfterDecision($user);
                 $recipients = collect([$record->owner])->filter();
             }
             $record->owner_id ??= $user->id;
@@ -92,27 +93,26 @@ class ScheduleChangeController extends Controller
             if ($requesting) {
                 $body = "We have forwarded your booking change to the administrator for review.\n\nCurrently confirmed: " . $change->terms(false)
                     . "\nRequested change: " . $change->terms(true) . "\n\nYour original arrangement remains confirmed. We will email you when a decision has been made.";
-                $token = bin2hex(random_bytes(16));
                 $id = DB::table('inquiry_messages')->insertGetId(['inquiry_id' => $record->id, 'author_id' => $user->id,
-                    'direction' => 'out', 'delivery' => 'sending', 'reply_token' => $token, 'body' => $body,
+                    'direction' => 'out', 'delivery' => 'sending', 'body' => $body,
                     'created_at' => now(), 'updated_at' => now()]);
-                return [$id, $token, $body];
+                return [$id, $body];
             }
             return back()->with('success_message', "$title. The conversation owner can now email the visitor.");
         });
         if (!is_array($result)) {
             return $result;
         }
-        [$id, $token, $body] = $result;
+        [$id, $body] = $result;
         try {
-            \App\Mail\InquiryMailer::sendConversation($inquiry, $token, 'Booking change under review',
+            $emailId = \App\Mail\InquiryMailer::sendConversation($inquiry, 'Booking change under review',
                 'Thank you for your update.', $body, 'You can reply to this email if you have further questions.', $user->full_name);
         } catch (\Throwable $exception) {
             report($exception);
             DB::table('inquiry_messages')->where('id', $id)->update(['delivery' => 'unconfirmed']);
             return back()->with('error_message', 'Forwarded to Admin. Visitor email delivery is unconfirmed. Check the sender account before contacting the visitor again.');
         }
-        DB::table('inquiry_messages')->where('id', $id)->update(['delivery' => 'sent']);
+        DB::table('inquiry_messages')->where('id', $id)->update(['delivery' => 'sent', 'email_message_id' => $emailId]);
         return back()->with('success_message', 'Forwarded to Admin. The visitor update was sent.');
     }
 }

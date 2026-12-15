@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Mail\InquiryThread;
 use App\Models\Inquiry;
 use App\Support\InquiryReplyStatus;
 use App\Notifications\FeedbackNotification;
@@ -23,7 +24,9 @@ class SyncInquiryReplies extends Command
             $this->error('Connect the Gmail sender first.');
             return self::FAILURE;
         }
-        if (!$sender || (!$this->option('check') && !DB::table('inquiry_messages')->where('direction', 'out')->exists())) {
+        if (!$sender || (!$this->option('check')
+            && !DB::table('inquiries')->whereNotNull('reply_token')->exists()
+            && !DB::table('inquiry_messages')->whereNotNull('reply_token')->exists())) {
             return self::SUCCESS;
         }
         $key = 'inquiry-mail:' . hash('sha256', strtolower($sender->email));
@@ -50,12 +53,18 @@ class SyncInquiryReplies extends Command
 
     public function import(array $reply): void
     {
-        $original = DB::table('inquiry_messages')->where('reply_token', $reply['token'])->first();
-        if (!$original) {
+        $token = $reply['token'] ?? null;
+        if (!is_string($token) || $token === '') {
             return;
         }
-        DB::transaction(function () use ($original, $reply) {
-            $record = Inquiry::lockForUpdate()->find($original->inquiry_id);
+        // Older mail has a separate address per outbound message.
+        $inquiryId = DB::table('inquiries')->where('reply_token', $token)->value('id')
+            ?? DB::table('inquiry_messages')->where('direction', 'out')->where('reply_token', $token)->value('inquiry_id');
+        if (!$inquiryId) {
+            return;
+        }
+        DB::transaction(function () use ($inquiryId, $reply) {
+            $record = Inquiry::withTrashed()->lockForUpdate()->find($inquiryId);
             if (!$record || strcasecmp($record->email, $reply['sender']) !== 0) {
                 return;
             }
@@ -65,10 +74,17 @@ class SyncInquiryReplies extends Command
             }
             $messageId = DB::table('inquiry_messages')->insertGetId([
                 'inquiry_id' => $record->id, 'direction' => 'in', 'delivery' => 'received',
+                'email_message_id' => InquiryThread::messageId($reply['key']),
                 'body' => $reply['body'], 'source_key' => $key, 'created_at' => now(), 'updated_at' => now(),
             ]);
+            if ($record->trashed()) {
+                // Invalidate permanent deletion forms opened before this reply arrived.
+                $record->trash_version = (string) \Illuminate\Support\Str::uuid();
+                $record->save();
+            }
             // An incoming message does not discharge a commitment the office already made.
-            if ($record->conversation_state === 'resolved' && InquiryReplyStatus::isCourtesyOnly($reply['body'])) {
+            if ($record->conversation_state === 'resolved' && (InquiryReplyStatus::isCourtesyOnly($reply['body'])
+                || ($record->status === 'approved' && InquiryReplyStatus::confirmsAttendance($reply['body'], true)))) {
                 return;
             }
             if ($record->conversation_state !== 'staff_follow_up') {

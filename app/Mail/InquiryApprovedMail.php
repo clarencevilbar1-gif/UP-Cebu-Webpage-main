@@ -24,11 +24,9 @@ class InquiryApprovedMail extends Mailable
 
     public function envelope(): Envelope
     {
-        $subjectPrefix = 'Approved: Your Inquiry with UP Cebu TTBDO';
-        $inquirySubject = $this->inquiry->subject ? ' - ' . $this->inquiry->subject : '';
-
         return new Envelope(
-            subject: $subjectPrefix . $inquirySubject,
+            subject: InquiryThread::subject($this->inquiry),
+            using: [fn ($email) => InquiryThread::link($email, $this->inquiry)],
         );
     }
 

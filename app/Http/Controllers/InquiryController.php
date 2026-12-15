@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Inquiry;
 use App\Mail\InquiryMailer;
+use App\Mail\InquiryThread;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class InquiryController extends Controller
 {
@@ -35,36 +37,61 @@ class InquiryController extends Controller
             $fields['status'] = 'pending';
             unset($fields['ip_address']);
             $key = hash('sha256', serialize([$token, $fields]));
-            $inquiry = Inquiry::firstOrCreate(['submission_key' => $key], $validated);
+            $inquiry = Inquiry::withTrashed()->firstOrCreate(['submission_key' => $key], $validated);
+            if ($inquiry->trashed()) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'submission_token' => 'This form was already submitted and the inquiry is in Trash. Reload the page to submit a new inquiry.',
+                ]);
+            }
         } else {
             $inquiry = Inquiry::create($validated);
         }
 
-        $successMessage = "Your inquiry #{$inquiry->id} is with the TTBDO team for review.";
-        $followUp = "Save reference #{$inquiry->id}. If you do not see an email, you can call the office using the contact details on this site and quote this number.";
+        $receipt = "Inquiry #{$inquiry->id} received";
+        $followUp = 'If the confirmation email is missing, check your Spam or Junk folder. You can also contact the office and quote this number.';
 
         if ($inquiry->wasRecentlyCreated) {
             try {
-                InquiryMailer::current()->send('emails.inquiries.received', ['inquiry' => $inquiry], function ($message) use ($inquiry) {
-                    $message->to($inquiry->email)->subject('UP Cebu TTBDO received your inquiry #' . $inquiry->id);
+                $content = 'emails.inquiries.received';
+                // Only a new local submission can consume the one-shot receipt test.
+                if (app()->environment('local', 'testing')
+                    && Cache::lock('inquiry:receipt-test-lock', 10)->get(fn () => Cache::pull('inquiry:plain-receipt-once', false))) {
+                    $content = ['raw' => "Good day!\n\nThank you for contacting the UP Cebu Technology Transfer and Business Development Office.\n\n"
+                        . "We received your inquiry. Please keep reference number #{$inquiry->id} for future correspondence.\n\n"
+                        . "Our team will review your inquiry and contact you at this email address.\n\nKind regards,\nUP Cebu TTBDO"];
+                }
+                $sent = InquiryMailer::current()->send($content, ['inquiry' => $inquiry], function ($message) use ($inquiry) {
+                    if ($address = InquiryMailer::replyAddress($inquiry)) {
+                        $message->replyTo($address);
+                    }
+                    $message->to($inquiry->email)->subject(InquiryThread::subject($inquiry));
                 });
+                if ($sent) {
+                    Inquiry::whereKey($inquiry->id)->toBase()->update([
+                        'receipt_message_id' => InquiryThread::messageId($sent->getMessageId()),
+                    ]);
+                }
             } catch (\Throwable $exception) {
                 report($exception);
-                $successMessage .= ' We could not send the acknowledgment email.';
+                $sent = null;
+            }
+            if (!$sent) {
+                $followUp = 'We couldn’t send the confirmation email. Your inquiry is saved. Please contact the office with this number if you need an update.';
             }
         }
 
-        $successMessage .= ' ' . $followUp;
+        $successMessage = "Save this reference number while the TTBDO team reviews your inquiry. {$followUp}";
         if ($request->expectsJson() || $request->ajax() || $request->header('X-Requested-With') === 'XMLHttpRequest') {
             return response()->json([
                 'success' => true,
-                'message' => $successMessage,
+                'message' => "{$receipt}. {$successMessage}",
                 'inquiry_id' => $inquiry->id,
             ]);
         }
 
         return redirect()->to(url()->previous() . '#inquire')->with([
             'submission_status' => 'success',
+            'submission_title' => $receipt,
             'submission_message' => $successMessage,
         ]);
     }

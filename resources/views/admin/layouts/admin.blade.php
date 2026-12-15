@@ -333,10 +333,11 @@
                         updateReplyCount(unreadReplies);
                         updateNotificationCounters(totalUnread);
                         if (panel && typeof followUps === 'string' && followUps !== lastPanel && !panel.contains(document.activeElement)) {
-                            const expanded = panel.querySelector('details')?.open;
+                            const expanded = Array.from(panel.querySelectorAll('details[open]'), tray => tray.id);
                             panel.innerHTML = followUps;
-                            const details = panel.querySelector('details');
-                            if (details && expanded !== undefined) details.open = expanded;
+                            panel.querySelectorAll('details').forEach(tray => {
+                                tray.open = expanded.includes(tray.id);
+                            });
                             lastPanel = followUps;
                         }
                         if (notice && count !== Number(notice.querySelector('.decision-review-count').textContent)) {
@@ -353,8 +354,16 @@
         </script>
         <a id="visitor-reply-notice" href="{{ route('admin.notifications.index', ['filter' => 'replies']) }}"
            class="{{ $unread_inquiry_replies ? 'flex' : 'hidden' }} mb-3 items-center justify-between gap-2 rounded-xl px-3 sm:px-4 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-maroon-base">
-            <span class="flex items-center gap-2 font-bold"><span id="visitor-reply-total">{{ $unread_inquiry_replies }}</span>
-                <span id="visitor-reply-label">unread visitor {{ Str::plural('reply', $unread_inquiry_replies) }}</span></span>
+            <span class="flex items-center gap-2 font-bold">
+                <span class="reply-envelope" aria-hidden="true">
+                    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+                        <rect x="2" y="5" width="20" height="14" rx="3"/>
+                        <path d="m3 7 9 6 9-6"/>
+                    </svg>
+                </span>
+                <span id="visitor-reply-total">{{ $unread_inquiry_replies }}</span>
+                <span id="visitor-reply-label">unread visitor {{ Str::plural('reply', $unread_inquiry_replies) }}</span>
+            </span>
             <span class="notice-action inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-2.5 py-0.5 font-bold">
                 View replies @include('partials.action-arrow')
             </span>
@@ -442,6 +451,12 @@
     });
 
     function updateNotificationCounters(count) {
+        const dashboard = document.getElementById('dashboard-unread');
+        if (dashboard) {
+            dashboard.hidden = count === 0;
+            document.getElementById('dashboard-unread-total').textContent = count + (count === 1 ? ' Unread Notice' : ' Unread Notices');
+            document.getElementById('dashboard-unread-link').textContent = 'View unread (' + count + ')';
+        }
         const badge = document.getElementById('notif-badge');
         const navBadge = document.getElementById('nav-notif-badge');
         const pill = document.getElementById('dropdown-unread-pill');

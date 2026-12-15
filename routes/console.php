@@ -4,7 +4,7 @@ use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
-Schedule::command('inquiries:sync-replies')->everyTwoMinutes()->withoutOverlapping(5);
+Schedule::command('inquiries:sync-replies')->everyThirtySeconds()->withoutOverlapping(5);
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());

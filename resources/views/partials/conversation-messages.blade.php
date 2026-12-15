@@ -16,8 +16,21 @@
             @endif
         </div>
         <p class="whitespace-pre-wrap break-words mt-2">{{ $message->body }}</p>
+        @if($message->suggestDecision ?? false)
+            @if(auth('admin')->user()->isAdminRole())
+                <button data-decision-suggestion="{{ $message->id }}" data-make-decision type="button" aria-haspopup="dialog" aria-controls="thread-decision" class="decision-suggestion">
+                    Make decision @include('partials.action-arrow')
+                </button>
+            @else
+                <button data-decision-suggestion="{{ $message->id }}" data-request-decision type="button" aria-haspopup="dialog" class="decision-suggestion" title="Notify Admin without emailing the visitor">
+                    Request Admin decision
+                    @include('partials.action-arrow')
+                </button>
+            @endif
+        @endif
         @if($message->suggestedChange ?? null)
-            <button type="button" data-change-kind="{{ $message->suggestedChange }}" aria-controls="booking-change-form" class="change-suggestion">
+            <button type="button" data-change-kind="{{ $message->suggestedChange }}" aria-controls="booking-change-form" class="change-suggestion"
+                    @if(!empty($message->scheduleTimes)) data-original="{{ $message->scheduleTimes['original'] }}" data-proposed="{{ $message->scheduleTimes['proposed'] }}" @endif>
                 {{ $message->suggestedChange === 'time' ? 'Request schedule change' : 'Request change · ' . \App\Models\BookingChange::KINDS[$message->suggestedChange] }}
                 @include('partials.action-arrow')
             </button>

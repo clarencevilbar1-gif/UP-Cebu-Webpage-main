@@ -72,15 +72,28 @@ class ExampleTest extends TestCase
         ];
         $this->postJson('/inquiries', $payload + ['preferred_date' => today()->subDay()->toDateString()])
             ->assertJsonValidationErrors('preferred_date');
-        $id = $this->postJson('/inquiries', $payload)->assertOk()->json('inquiry_id');
+        $id = $this->postJson('/inquiries', $payload)->assertOk()->assertSee('Spam or Junk')->json('inquiry_id');
         $this->postJson('/inquiries', $payload)->assertOk()->assertJsonPath('inquiry_id', $id);
         $this->assertSame(1, Inquiry::where('email', $payload['email'])->count());
         $messages = \Illuminate\Support\Facades\Mail::mailer('array')->getSymfonyTransport()->messages();
         $this->assertCount(1, $messages);
         $receipt = $messages->first()->getOriginalMessage();
         $this->assertSame($payload['email'], $receipt->getTo()[0]->getAddress());
-        $this->assertSame("UP Cebu TTBDO received your inquiry #{$id}", $receipt->getSubject());
+        $this->assertSame("UP Cebu TTBDO — Inquiry #{$id}", $receipt->getSubject());
         $this->assertStringContainsString("reference number", $receipt->getHtmlBody());
+    }
+
+    public function test_receipt_keeps_reference_when_mail_is_unavailable(): void
+    {
+        \Illuminate\Support\Facades\Mail::shouldReceive('mailer->send')->once()->andReturnNull();
+        $response = $this->from('/')->post('/inquiries', [
+            'full_name' => 'Maria Santos', 'email' => 'maria@example.org', 'affiliation' => 'UP Cebu',
+            'subject' => 'Visit', 'message' => 'Can we visit the office?', 'inquiry_type' => 'Meeting',
+        ]);
+        $id = Inquiry::where('email', 'maria@example.org')->sole()->id;
+        $response->assertSessionHas('submission_title', "Inquiry #{$id} received")
+            ->assertSessionHas('submission_message', fn ($message) => str_contains($message, 'Your inquiry is saved')
+                && !str_contains($message, 'Spam'));
     }
 
     public function test_failed_login_only_remembers_identity(): void
@@ -309,6 +322,6 @@ class ExampleTest extends TestCase
         // 2. Delete Inquiry
         $deleteResponse = $this->actingAs($admin, 'admin')->delete("/admin/inquiries/{$inquiry->id}");
         $deleteResponse->assertStatus(302);
-        $this->assertDatabaseMissing('inquiries', ['id' => $inquiry->id]);
+        $this->assertSoftDeleted($inquiry);
     }
 }

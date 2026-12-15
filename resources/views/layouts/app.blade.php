@@ -598,7 +598,7 @@
         @endif
         @if(session('submission_status') === 'success')
             Swal.fire({
-                title: 'Inquiry Received!',
+                titleText: {{ Illuminate\Support\Js::from(session('submission_title', 'Inquiry received')) }},
                 text: {{ Illuminate\Support\Js::from(session('submission_message')) }},
                 icon: 'success',
                 confirmButtonColor: '#7B1113',

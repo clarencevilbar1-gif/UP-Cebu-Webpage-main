@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Event;
 use App\Models\Inquiry;
+use App\Support\InquiryReplyStatus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -54,7 +56,20 @@ class NotificationController extends Controller
             'inquiry_feedback' => $user->notifications()->where('data->item_type', 'inquiry')->count(),
         ];
 
-        return view('admin.notifications.index', compact('notifications', 'filter', 'stats'));
+        // Resolve only the specific incoming messages on this page, including older alerts.
+        $replyIds = $notifications->getCollection()
+            ->where('data.type_label', 'Inquirer reply')->pluck('data.message_id')->filter();
+        $previews = [];
+        if ($user->canEdit() && $replyIds->isNotEmpty()) {
+            $messages = DB::table('inquiry_messages')->whereIn('id', $replyIds)
+                ->where('direction', 'in')->whereIn('inquiry_id', Inquiry::select('id'))
+                ->get(['id', 'inquiry_id', 'body']);
+            foreach ($messages as $message) {
+                $previews[$message->inquiry_id][$message->id] = InquiryReplyStatus::preview($message->body);
+            }
+        }
+
+        return view('admin.notifications.index', compact('notifications', 'filter', 'stats', 'previews'));
     }
 
     /**
@@ -113,9 +128,16 @@ class NotificationController extends Controller
         $type = $data['item_type'] ?? '';
         $path = parse_url($data['action_url'] ?? '', PHP_URL_PATH);
         $notification->markAsRead();
+        if ($type === 'inquiry' && $user->canEdit() && Inquiry::onlyTrashed()->whereKey($itemId)->exists()) {
+            return redirect()->route('admin.inquiries.trash', ['id' => $itemId]);
+        }
         if ($type === 'inquiry' && Inquiry::whereKey($itemId)->exists()) {
-            if ($user->canEdit() && $path === "/admin/inquiries/$itemId/conversation") {
-                return redirect()->route('admin.conversation.show', $itemId);
+            // Earlier decision alerts linked to the summary modal instead of the thread.
+            if ($user->canEdit() && ($path === "/admin/inquiries/$itemId/conversation"
+                || ($data['type_label'] ?? '') === 'Decision requested')) {
+                $thread = redirect()->route('admin.conversation.show', $itemId);
+                return ($data['type_label'] ?? '') === 'Decision requested' && empty($data['booking_change_id'])
+                    ? $thread->withFragment('decision-review') : $thread;
             }
             return redirect()->route('admin.inquiries.index', ['highlight_inquiry' => $itemId]);
         }

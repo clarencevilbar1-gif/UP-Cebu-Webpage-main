@@ -4,14 +4,39 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Inquiry extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $table = 'inquiries';
 
     protected $attributes = ['status' => 'not_requested'];
+
+    public function handOffAfterDecision(Admin $decider): void
+    {
+        if ($this->owner?->isStaff()) {
+            return;
+        }
+
+        $staff = Admin::where('role', 'staff')
+            ->orderBy(self::query()->selectRaw('count(*)')->whereColumn('owner_id', 'admins.id')
+                ->where('conversation_state', '!=', 'resolved'))
+            ->orderBy('id')->first();
+        $this->assignHandler($staff?->id ?? $decider->id);
+    }
+
+    // Call with the inquiry locked. Read history stays with the previous handler.
+    public function assignHandler(int $id): void
+    {
+        if ($this->owner_id && $this->owner_id != $id) {
+            $this->owner?->unreadNotifications()->where('data->type_label', 'Inquirer reply')
+                ->where('data->item_id', $this->id)->update(['notifiable_id' => $id]);
+        }
+        $this->owner_id = $id;
+        $this->unsetRelation('owner');
+    }
 
     public function latestChange()
     {
@@ -52,7 +77,7 @@ class Inquiry extends Model
         'submission_key',
     ];
 
-    protected $hidden = ['submission_key'];
+    protected $hidden = ['submission_key', 'trash_version', 'reply_token'];
 
     public function owner()
     {
@@ -245,7 +270,16 @@ class Inquiry extends Model
         $ownerId = $user->id;
         $columns = ['id', 'status', 'subject', 'full_name', 'conversation_state'];
         $decisionAlerts = $user->unreadNotifications()->where('data->type_label', 'Admin decision')->get();
+        $requests = $user->isAdminRole()
+            ? static::where('status', 'requested')->oldest('updated_at')->orderBy('id')->get($columns)
+            : collect();
+        $requestAlerts = $requests->isEmpty() ? collect() : $user->unreadNotifications()
+            ->where('data->type_label', 'Decision requested')
+            ->whereIn('data->item_id', $requests->modelKeys())
+            ->get()->unique('data.item_id')->keyBy('data.item_id');
         return [
+            'decisionRequests' => $requests,
+            'requestAlerts' => $requestAlerts,
             'decisionUnread' => $decisionAlerts->count(),
             'decisionLinks' => $decisionAlerts->unique('data.item_id')->keyBy('data.item_id'),
             'pendingChanges' => $user->isAdminRole()
@@ -255,7 +289,7 @@ class Inquiry extends Model
                 : collect(),
             'followUps' => static::decisionFollowUpsFor($ownerId)->with('latestChange')->get($columns),
             'recentDecisions' => static::with('latestChange')->where('owner_id', $ownerId)->whereIn('status', ['approved', 'declined'])
-                ->whereIn('conversation_state', ['answered', 'resolved', 'waiting_for_inquirer'])
+                ->where('conversation_state', '!=', 'staff_follow_up')
                 ->latest('updated_at')->orderByDesc('id')->limit(5)->get($columns),
         ];
     }
@@ -263,7 +297,7 @@ class Inquiry extends Model
     public function scopeDecisionFollowUpsFor($query, $ownerId)
     {
         return $query->where('owner_id', $ownerId)->whereIn('status', ['approved', 'declined'])
-            ->whereIn('conversation_state', ['staff_follow_up', 'needs_response'])
+            ->where('conversation_state', 'staff_follow_up')
             ->orderByDesc('updated_at')->orderByDesc('id');
     }
 

@@ -17,18 +17,80 @@ final class InquiryReplyStatus
         return [$body, null];
     }
 
+    public static function preview(string $body): string
+    {
+        [$answer] = self::splitQuotedEmail($body);
+        $answer = trim(preg_replace('/^\h*>.*$/m', '', $answer));
+        $text = preg_replace('/\n\s*(?:kind regards|best regards|respectfully|sincerely|regards)[,!]?\h*\n.*/isu', '', $answer);
+        $text = preg_replace('/\A(?:(?:dear\h+[^,!?\n]{1,70}|hello|hi|good (?:day|morning|afternoon|evening))[,!.]?\s*\n\s*)+/iu', '', $text);
+        // Skip a standalone courtesy paragraph only when more content follows.
+        $text = preg_replace('/\AThank you for [^.!?\n]{1,65}[.!](?: (?:We|I) appreciate [^.!?\n]{1,120}\.)?\h*\n\s*\n\s*(?=\S)/iu', '', $text);
+        return \Illuminate\Support\Str::limit(preg_replace('/\s+/u', ' ', trim($text) ?: $answer), 220, '…');
+    }
+
     public static function isCourtesyOnly(string $body): bool
     {
         [$answer] = self::splitQuotedEmail($body);
+        $answer = preg_replace('/\n\s*(?:kind regards|best regards|respectfully|sincerely|regards)[,!]?\h*\n\h*[\p{L} .\x27-]{1,60}\s*\z/iu', '', $answer);
         $text = preg_replace('/\s+/u', ' ', trim(mb_strtolower($answer)));
+        if (preg_match('/\A(?:noted|understood|received|acknowledged)(?:[,.! ]+(?:thanks|thank you))?[.! ]*\z/u', $text)) {
+            return true;
+        }
         // Match the complete response. Additional or unfamiliar wording needs a human reply.
         return (bool) preg_match('/\A(?:good day[,.! ]+)?(?:thank you|thanks|salamat)(?: (?:very much|so much|po))?(?: for (?:your|the) (?:help|response|assistance|information|clarification))?(?:[,.! ]+(?:that answers my question|that helps|understood))?[.! ]*\z/u', $text);
+    }
+
+    public static function confirmsAttendance(string $body, bool $strict = false): bool
+    {
+        [$answer] = self::splitQuotedEmail($body);
+        $text = preg_replace('/\s+/u', ' ', str_replace('’', "'", mb_strtolower(trim($answer))));
+        // Only unambiguous acknowledgments may bypass review on a closed thread.
+        if ($strict) {
+            return (bool) preg_match('/\A(?:(?:yes|thank you|thanks)[,.! ]+)*(?:(?:we|i)(?:\x27ll| (?:can|will)) (?:all )?(?:attend|be attending|be there)|(?:i|we) confirm (?:my|our) attendance|attendance confirmed)(?: as scheduled)?(?:[,.! ]+(?:thank you|thanks))?[.! ]*\z/u', $text);
+        }
+        if (preg_match('/[?？]|\b(?:not|no|never|cannot|can\x27t|won\x27t|unable|except|only|instead|but|however|if|unless|might|maybe|problem|conflict|need|please|kindly|request|clarify|wondering|change|switch|move|add|cancel\w*|reschedul\w*)\b/u', $text)) {
+            return false;
+        }
+        return (bool) preg_match('/\b(?:(?:we|i|our team|all (?:\w+ )?of us)(?:\x27ll| (?:can|will)) (?:all )?(?:attend|be attending|be there)|confirm (?:my|our) attendance|attendance confirmed)\b/u', $text);
+    }
+
+    public static function suggestsDecision(string $body, bool $visitor): bool
+    {
+        $text = preg_replace('/\s+/u', ' ', str_replace('’', "'", mb_strtolower($body)));
+        if (preg_match("/\b(?:no (?:admin )?(?:approval|decision)|(?:don't|do not|doesn't|does not) (?:need|require)|already (?:approved|declined)|(?:approval|decision) (?:is )?not (?:needed|required))\b/", $text)) {
+            return false;
+        }
+        if ($visitor) {
+            return (bool) preg_match('/\b(?:could|can|would) you (?:please )?approve\b|\b(?:please|kindly) (?:approve|confirm (?:my|our|the) (?:appointment|booking|reservation))\b|\b(?:request|seek)(?:ing)? (?:your |admin )?approval\b/', $text);
+        }
+        if (preg_match('/\b(?:once|when|after) (?:a|the|our) decision (?:has been|is) made\b/', $text)) {
+            return true;
+        }
+        return (bool) preg_match('/\b(?:coordinate|check|consult|discuss|forward|refer|submit|speak|confirm|follow up)\b[^.!?]{0,65}\b(?:with|to) (?:our |the )?admin(?:istrator)?\b|\b(?:awaiting|pending|requires?|needs?|subject to|for) (?:an? |the |our )?(?:admin(?:istrator)?(?:\x27s)? )?(?:approval|decision)\b|\b(?:receive|have|get) (?:an? |the )?decision\b/', $text);
+    }
+
+    /** Suggest clock times only for one explicit same-day "from … to …" request. */
+    public static function scheduleTimes(string $answer): array
+    {
+        [$answer] = self::splitQuotedEmail($answer);
+        $text = preg_replace('/\s+/u', ' ', mb_strtolower($answer));
+        $clock = '(0?[1-9]|1[0-2])(?::([0-5]\d))?\s*([ap])\.?m\b\.?';
+        if (preg_match_all('/\b(?:\d{1,2}:\d{2}|\d{1,2}\s*[ap]\.?m\b)/u', $text) !== 2
+            || preg_match('/\b(?:not|instead of|rather than|tomorrow|next day|or|utc|gmt)\b/u', $text)
+            || !preg_match('/\bfrom '.$clock.' to '.$clock.'(?= (?:on |for )?(?:the )?same (?:day|date)\b|[?!]|\.?\z)/u', $text, $match)) {
+            return [];
+        }
+        $format = static fn ($h, $m, $period) => sprintf('%02d:%02d', $h % 12 + ($period === 'p' ? 12 : 0), (int) $m);
+        $original = $format($match[1], $match[2], $match[3]);
+        $proposed = $format($match[4], $match[5], $match[6]);
+        return $original === $proposed ? [] : compact('original', 'proposed');
     }
 
     public static function suggestedChange(string $answer): ?string
     {
         foreach (preg_split('/(?<=[!?])\s+|\R+/u', $answer) as $line) {
-            if (!preg_match('/\b(?:could|can|would|may|instead|prefer|need to|request|switch|move|reschedule|change|replace|add)\b/i', $line)) {
+            // A modal alone ("we can attend") also occurs in booking confirmations.
+            if (!preg_match('/\b(?:(?:could|can|would|may)\s+(?:we|i|you|our team|it be possible)\b|instead|prefer|need to|request|switch|move|reschedule|change|replace|add)\b/i', $line)) {
                 continue;
             }
             if (preg_match('/\b(?:reschedul\w*|\d{1,2}:\d{2})\b/i', $line)) {

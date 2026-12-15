@@ -203,6 +203,26 @@ class FeedbackNotificationTest extends TestCase
         }
     }
 
+    public function test_reply_preview_uses_the_linked_message_and_leaves_it_unread(): void
+    {
+        $record = Inquiry::create(['full_name' => 'Visitor', 'email' => 'visitor@example.org', 'subject' => 'Meeting', 'message' => 'Question']);
+        $messages = \Illuminate\Support\Facades\DB::table('inquiry_messages');
+        $fields = ['inquiry_id' => $record->id, 'direction' => 'in', 'delivery' => 'received'];
+        $id = $messages->insertGetId($fields + ['body' => "Dear TTBDO Team,\n\nGood day!\n\nThank you for your response.\n\nCan we bring <photos>?\n\nRegards,\nVisitor\n\nOn Monday, Office wrote:\n> Earlier message"]);
+        $messages->insert($fields + ['body' => 'Later unrelated reply']);
+        foreach ([$this->admin, $this->staff] as $user) {
+            $user->notify(new \App\Notifications\FeedbackNotification([
+                'title' => "New reply to inquiry #{$record->id}", 'type_label' => 'Inquirer reply',
+                'item_id' => $record->id, 'message_id' => $id, 'item_type' => 'inquiry',
+            ]));
+            $this->actingAs($user, 'admin')->get(route('admin.notifications.index', ['filter' => 'replies']))
+                ->assertOk()->assertSee('New reply</strong>', false)->assertSee('Can we bring <photos>?')
+                ->assertDontSee('Earlier message')->assertDontSee('Later unrelated reply')
+                ->assertDontSee('Dear TTBDO Team')->assertDontSee('Thank you for your response.');
+            $this->assertSame(1, $user->unreadNotifications()->count());
+        }
+    }
+
     public function test_decision_color_applies_to_the_outcome_word_in_the_title(): void
     {
         $this->actingAs($this->staff, 'admin');

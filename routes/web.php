@@ -60,6 +60,9 @@ Route::prefix('admin')->group(function () {
         Route::resource('events', AdminEventController::class)->names('admin.events');
 
         // Inquiries Management & Approvals
+        Route::get('/inquiries/trash', [AdminInquiryController::class, 'trash'])->name('admin.inquiries.trash');
+        Route::post('/inquiries/trash/{id}/restore', [AdminInquiryController::class, 'restore'])->whereNumber('id')->name('admin.inquiries.restore');
+        Route::delete('/inquiries/trash/{id}', [AdminInquiryController::class, 'purge'])->whereNumber('id')->name('admin.inquiries.purge');
         Route::post('/inquiries/{inquiry}/schedule-change', [\App\Http\Controllers\Admin\ScheduleChangeController::class, 'update'])->name('admin.conversation.schedule');
         Route::get('/inquiries/{inquiry}/conversation', [\App\Http\Controllers\Admin\ConversationController::class, 'show'])->name('admin.conversation.show');
         Route::post('/inquiries/{inquiry}/coordination', [\App\Http\Controllers\Admin\ConversationController::class, 'coordinate'])->name('admin.conversation.coordinate');

@@ -2,29 +2,59 @@
 
 namespace App\Mail;
 
+use App\Models\Inquiry;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 
 class InquiryMailer
 {
-    public static function sendConversation(\App\Models\Inquiry $inquiry, string $token, string $purpose, string $intro, string $body, string $replyGuide, string $author): void
+    public static function replyAddress(Inquiry $inquiry): ?string
     {
-        $subject = "{$purpose} — UP Cebu TTBDO #{$inquiry->id}";
         $sender = DB::table('mail_senders')->where('id', 1)->value('email');
         if (!$sender) {
-            throw new \RuntimeException('Connect the Gmail sender first.');
+            return null;
+        }
+        $token = $inquiry->reply_token;
+        if (!$token) {
+            // Keep the latest working address for existing inquiries. Concurrent
+            // first sends must both use the token that won the conditional update.
+            $legacy = DB::table('inquiry_messages')->where('inquiry_id', $inquiry->id)
+                ->where('direction', 'out')->where('delivery', 'sent')->whereNotNull('reply_token')
+                ->latest('id')->value('reply_token');
+            $row = DB::table('inquiries')->where('id', $inquiry->id);
+            (clone $row)->whereNull('reply_token')->update(['reply_token' => $legacy ?? bin2hex(random_bytes(16))]);
+            $token = $row->value('reply_token');
+            if (!$token) {
+                throw new \RuntimeException('Inquiry no longer exists.');
+            }
         }
         [$local, $domain] = explode('@', $sender, 2);
-        $replyTo = explode('+', $local, 2)[0] . '+ttbdo-' . $token . '@' . $domain;
-        $plain = "Dear {$inquiry->full_name},\n\n{$intro}\n\n{$body}\n\n{$replyGuide}\n\nKind regards,\n{$author}\nTechnology Transfer & Business Development Office\nUniversity of the Philippines Cebu";
-        $sent = InquiryMailer::current()->send(['html' => 'emails.inquiries.correspondence', 'raw' => $plain],
-            compact('inquiry', 'purpose', 'intro', 'body', 'replyGuide', 'author'), function ($message) use ($inquiry, $replyTo, $subject) {
+        return explode('+', $local, 2)[0] . '+ttbdo-' . $token . '@' . $domain;
+    }
+
+    public static function sendConversation(Inquiry $inquiry, string $purpose, string $intro, string $body, string $replyGuide, string $author, bool $plainOnce = false): ?string
+    {
+        $subject = InquiryThread::subject($inquiry);
+        $replyTo = self::replyAddress($inquiry);
+        if (!$replyTo) {
+            throw new \RuntimeException('Connect the Gmail sender first.');
+        }
+        $hasGreeting = preg_match('/^\s*(?:dear\h+|(?:hello|hi|good\h+(?:day|morning|afternoon|evening))\b)/iu', $body) === 1;
+        $opening = $hasGreeting ? '' : "Dear {$inquiry->full_name},\n\n{$intro}\n\n";
+        $plain = "{$opening}{$body}\n\n{$replyGuide}\n\nKind regards,\n{$author}\nTechnology Transfer & Business Development Office\nUniversity of the Philippines Cebu";
+        $content = $plainOnce
+            ? ['raw' => "{$body}\n\nKind regards,\n{$author}\nUP Cebu TTBDO"]
+            : ['html' => 'emails.inquiries.correspondence', 'raw' => $plain];
+        $sent = InquiryMailer::current()->send($content,
+            compact('inquiry', 'purpose', 'intro', 'body', 'hasGreeting', 'replyGuide', 'author'), function ($message) use ($inquiry, $replyTo, $subject) {
+            InquiryThread::link($message->getSymfonyMessage(), $inquiry);
             $message->to($inquiry->email)->replyTo($replyTo)->subject($subject);
         });
         if (!$sent) {
             throw new \RuntimeException('Mail transport did not accept the message.');
         }
+        return InquiryThread::messageId($sent->getMessageId());
     }
 
     public static function current()

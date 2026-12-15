@@ -7,8 +7,10 @@
 @section('content')
     <h1>{{ $purpose }}</h1>
     <p style="color:#65594b">Inquiry <strong>#{{ $inquiry->id }}</strong> &middot; {{ $inquiry->subject }}</p>
-    <p>Dear {{ $inquiry->full_name }},</p>
-    <p>{{ $intro }}</p>
+    @unless($hasGreeting)
+        <p>Dear {{ $inquiry->full_name }},</p>
+        <p>{{ $intro }}</p>
+    @endunless
     <p style="overflow-wrap:anywhere">{!! nl2br(e($body)) !!}</p>
     <p>{{ $replyGuide }}</p>
     <p>Kind regards,<br>{{ $author }}<br>Technology Transfer &amp; Business Development Office<br>University of the Philippines Cebu</p>

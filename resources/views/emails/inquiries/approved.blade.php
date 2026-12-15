@@ -80,14 +80,16 @@
         &#9654; What happens next?
     </div>
     <ul style="margin: 0; padding-left: 20px; font-size: 13px; color: #26231F; line-height: 1.6;">
+        @if($inquiry->conversation_state === 'staff_follow_up')
         <li style="margin-bottom: 6px;">
-            A designated UP Cebu TTBDO coordinator will contact you via email (<strong>{{ $inquiry->email }}</strong>) or phone ({{ $inquiry->contact_number ?: 'your provided number' }}) within 1 to 2 business days.
+            Our team will contact you with the remaining details.
         </li>
         <li style="margin-bottom: 6px;">
             We will confirm calendar schedules, meeting formats (in-person at UP Cebu or online), and any required documentation.
         </li>
+        @endif
         <li>
-            If you need to share supplementary files or ask urgent questions, feel free to reply directly to this notification.
+            Reply to this email with any questions or to request a change. If you have a confirmed booking, it stays in place until we confirm a change.
         </li>
     </ul>
 </div>
