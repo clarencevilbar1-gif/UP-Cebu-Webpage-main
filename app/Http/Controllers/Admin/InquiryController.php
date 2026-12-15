@@ -229,6 +229,9 @@ class InquiryController extends Controller
                 if (in_array($newStatus, ['approved', 'declined'], true)) {
                     $current->handOffAfterDecision($currentUser);
                     $validated['owner_id'] = $current->owner_id;
+                    $validated['admin_reserved'] = $current->admin_reserved;
+                    $validated['admin_reserved_at'] = $current->admin_reserved_at;
+                    $validated['attention_since'] = now();
                     // A requested meeting date alone doesn't confirm a time or meeting place.
                     $followUp = $current->conversation_state === 'staff_follow_up'
                         || ($newStatus === 'approved' && $current->inquiry_type === 'Meeting'

@@ -1,0 +1,84 @@
+21:+Placement comes from the developer and Gmail screenshots. Header findings below come from downloaded originals. Personal addresses, reply tokens and credentials are omitted.
+39:+- **#19** — Compared “Booking change under review” in Primary with “Response to your inquiry” in Spam. Same sender, recipient, sending IP, Gmail authentication results, HTML design and multipart plain-text/HTML structure. SPF, DKIM and DMARC passed on both. Subjects, message bodies and individual reply tokens differed. Neither had threading headers. The resolved reply repeated some reply instructions. No proof that repetition caused Spam.
+40:+- **#20** — Both originals passed SPF, DKIM and DMARC. Both subjects matched. The Admin reply's `In-Reply-To` and `References` matched the receipt's exact `Message-ID`, also verified against the local database. The receipt was HTML-only without a Reply-To. The reply had both MIME parts and a tokenized Reply-To. Gmail displayed them separately despite the matching IDs. The reason is unknown.
+49:+| `app/Mail/InquiryMailer.php` and `app/Http/Controllers/Admin/MailSenderController.php` | Admin settings store one sender in `mail_senders` row 1 with an encrypted App Password. Laravel builds SMTP over TLS to `smtp.gmail.com` port 465 and sets From to that account. Runtime transport was verified. Local `MAIL_MAILER=log` and `127.0.0.1:2525` are defaults bypassed by this path. No reason found to edit the mail settings in `.env`. |
+51:+| `app/Http/Controllers/InquiryController.php`, `app/Mail/InquiryApprovedMail.php`, `app/Mail/InquiryDeclinedMail.php`, `resources/views/emails/inquiries/` | Receipt, decisions and correspondence share the thread subject. A per-inquiry token now sets Reply-To starting at the receipt. Existing inquiries reuse the latest sent legacy token when available. Old message tokens still work. |
+52:+| `scripts/inquiry_mailbox.py` and `app/Console/Commands/SyncInquiryReplies.php` | Reads only the configured Gmail INBOX via IMAP. Matches `+ttbdo-<token>` recipients, validates the visitor address, deduplicates imports, and notifies the current owner. Mailbox cursor is keyed by sender. Receipt replies can import before claim. |
+55:+Two local migrations were applied on December 15, `000001_add_inquiry_email_ids` and `000002_add_inquiry_reply_token`. The temporary local/test switches used cache keys `inquiry:plain-once:20` and `inquiry:plain-receipt-once`. Both experiments have run. The code paths remain dormant unless rearmed. No permanent plain-text switch was made.
+67:+**Do not switch the live sender casually.** Saving another mailbox replaces row 1. Previously delivered Reply-To addresses still target the old mailbox. The importer would stop checking it, even though the database still recognizes those tokens. This could silently interrupt active inquiries.
+69:+1. Compare redacted originals from the two manual Gmail tests if available. Confirm the exact recipient history, From and display name, subject, body, automatic signature, authentication and Gmail warning. Keep raw files, mailbox credentials and full reply tokens private.
+86:+            && !DB::table('inquiries')->whereNotNull('reply_token')->exists()
+87:+            && !DB::table('inquiry_messages')->whereNotNull('reply_token')->exists())) {
+89:-        $original = DB::table('inquiry_messages')->where('reply_token', $reply['token'])->first();
+91:+        $token = $reply['token'] ?? null;
+92:+        if (!is_string($token) || $token === '') {
+97:+        $inquiryId = DB::table('inquiries')->where('reply_token', $token)->value('id')
+98:+            ?? DB::table('inquiry_messages')->where('direction', 'out')->where('reply_token', $token)->value('inquiry_id');
+212:-            $token = bin2hex(random_bytes(16));
+214:-                'direction' => 'out', 'delivery' => 'sending', 'reply_token' => $token,
+217:-            return [$id, $token];
+228:-        [$id, $token] = $delivery;
+231:-            InquiryMailer::sendConversation($inquiry, $token, $purpose, $intro, $body, $replyGuide, $author);
+467:-                $token = bin2hex(random_bytes(16));
+469:-                    'direction' => 'out', 'delivery' => 'sending', 'reply_token' => $token, 'body' => $body,
+472:-                return [$id, $token, $body];
+475:-        [$id, $token, $body] = $result;
+478:-            \App\Mail\InquiryMailer::sendConversation($inquiry, $token, 'Booking change under review',
+496:+                    'submission_token' => 'This form was already submitted and the inquiry is in Trash. Reload the page to submit a new inquiry.',
+571:-    public static function sendConversation(\App\Models\Inquiry $inquiry, string $token, string $purpose, string $intro, string $body, string $replyGuide, string $author): void
+579:+        $token = $inquiry->reply_token;
+580:+        if (!$token) {
+582:+            // first sends must both use the token that won the conditional update.
+584:+                ->where('direction', 'out')->where('delivery', 'sent')->whereNotNull('reply_token')
+585:+                ->latest('id')->value('reply_token');
+587:+            (clone $row)->whereNull('reply_token')->update(['reply_token' => $legacy ?? bin2hex(random_bytes(16))]);
+588:+            $token = $row->value('reply_token');
+589:+            if (!$token) {
+593:-        $replyTo = explode('+', $local, 2)[0] . '+ttbdo-' . $token . '@' . $domain;
+597:+        return explode('+', $local, 2)[0] . '+ttbdo-' . $token . '@' . $domain;
+701:+    protected $hidden = ['submission_key', 'trash_version', 'reply_token'];
+850:diff --git a/database/migrations/2026_12_15_000002_add_inquiry_reply_token.php b/database/migrations/2026_12_15_000002_add_inquiry_reply_token.php
+854:+++ b/database/migrations/2026_12_15_000002_add_inquiry_reply_token.php
+866:+            $table->string('reply_token', 32)->nullable()->unique();
+873:+            $table->dropUnique(['reply_token']);
+874:+            $table->dropColumn('reply_token');
+1520:-    let typingToken = 0;   // a new click cancels any typing that is still running
+1533:-            const token = typingToken;
+1537:-                if (token !== typingToken) { resolve(false); return; }
+1546:-        typingToken++;
+1558:-        const token = ++typingToken;
+1560:+        passwordInput.value = pass;
+1581:-            passwordInput.value = pass;
+1586:-            const passDone = await typeInto(passwordInput, pass, 40);
+1590:-        if (token !== typingToken) return;
+1979:+            'delivery' => 'sent', 'body' => 'Confirmed', 'reply_token' => 'test-token']);
+1995:+            'token' => 'test-token', 'key' => 'reply-in-trash', 'body' => 'Where should we meet?']);
+2020:-        $this->assertSame("office+ttbdo-{$message->reply_token}@gmail.com", $sent->getReplyTo()[0]->getAddress());
+2021:+        $token = $inquiry->fresh()->reply_token;
+2022:+        $this->assertSame("office+ttbdo-{$token}@gmail.com", $sent->getReplyTo()[0]->getAddress());
+2028:-        $reply = ['token' => $message->reply_token, 'sender' => $inquiry->email, 'key' => 'unique-id', 'body' => 'Patent consultation.'];
+2029:+        $reply = ['token' => $token, 'sender' => $inquiry->email, 'key' => 'unique-id', 'body' => 'Patent consultation.'];
+2036:+            'password' => \Illuminate\Support\Facades\Crypt::encryptString('test')]);
+2050:-        $reply = ['token' => $history->latest('id')->first()->reply_token, 'sender' => $inquiry->email,
+2051:+        $reply = ['token' => $inquiry->fresh()->reply_token, 'sender' => $inquiry->email,
+2175:+        $token = bin2hex(random_bytes(16));
+2178:+            'body' => 'Please confirm attendance.', 'reply_token' => $token, 'created_at' => now(), 'updated_at' => now(),
+2180:+        app(\App\Console\Commands\SyncInquiryReplies::class)->import(['token' => $token, 'sender' => $record->email,
+2198:+            $sync->import(['token' => $token, 'sender' => $record->email, 'key' => $body, 'body' => $body]);
+2204:+            $sync->import(['token' => $token, 'sender' => $record->email, 'key' => $body, 'body' => $body]);
+2219:+            'password' => \Illuminate\Support\Facades\Crypt::encryptString('test')]);
+2227:+        $reply = ['token' => substr($address, 13, 32), 'sender' => $record->email];
+2244:+            'password' => \Illuminate\Support\Facades\Crypt::encryptString('test')]);
+2265:+            $this->assertArrayNotHasKey('reply_token', $record->toArray());
+2266:+            $reply = ['token' => substr($address, 13, 32), 'sender' => $record->email, 'key' => '<reply@example.org>', 'body' => 'Can four attend?'];
+2287:+            'password' => \Illuminate\Support\Facades\Crypt::encryptString('test')]);
+2322:+            'password' => \Illuminate\Support\Facades\Crypt::encryptString('test')]);
+2339:+        $token = $record->fresh()->reply_token;
+2340:+        $sync->import(['token' => $token, 'sender' => $record->email,
+2354:+        $this->assertSame("office+ttbdo-{$token}@gmail.com", $mail->getReplyTo()[0]->getAddress());
+2356:+            $sync->import(['token' => $token, 'sender' => $record->email,
+2370:+        $token = bin2hex(random_bytes(16));
+2372:+            'author_id' => $this->admin->id, 'direction' => 'out', 'delivery' => 'sent', 'reply_token' => $token,
+2376:+            'author_id' => $this->admin->id, 'direction' => 'out', 'delivery' => 'sent', 'reply_token' => $newer,
+2379:+            'password' => \Illuminate\Support\Facades\Crypt::encryptString('test')]);
+2383:+        $reply = ['token' => $token, 'sender' => $record->email];

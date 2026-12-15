@@ -119,6 +119,7 @@
                         <a class="inquiry-action my-1 text-xs" href="{{ route('admin.conversation.show', $inq) }}">Open conversation <span aria-hidden="true">→</span></a>
                         <div><span class="thread-state" data-state="{{ $inq->conversation_state }}">{{ ucfirst(str_replace('_', ' ', $inq->conversation_state)) }}</span></div>
                         <small class="block text-ink-muted">{{ $inq->owner?->full_name ?? 'Unassigned' }}</small>
+                        @if($inq->isReserved())<small class="block font-bold text-maroon-base">Reserved by Admin</small>@endif
                         @endunless
                         <span class="text-[10px] text-green-base font-semibold uppercase tracking-wider block mt-0.5">
                             {{ $inq->affiliation }}
@@ -868,6 +869,7 @@ function confirmStatusChange(e) {
     const alreadyDecided = ['approved', 'declined'].includes(inq.status);
 
     let html = '<p style="margin:0 0 .6rem">An official email will be sent to <strong>' + escapeHtml(inq.email || 'the client') + '</strong>.</p>';
+    if (Number(inq.admin_reserved)) html += '<p>This decision releases the reservation.</p>';
     html += '<p>Staff will handle follow-up and visitor replies.</p>';
     if (alreadyDecided) {
         html += '<p style="margin:0 0 .6rem;color:#B45309"><strong>This inquiry was already ' + escapeHtml(inq.status) + '.</strong> The client will get a second email that changes the decision.</p>';

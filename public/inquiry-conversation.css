@@ -16,6 +16,76 @@
     transition: transform .16s, box-shadow .16s, background-color .16s;
 }
 .inquiry-action.primary { background: #78151c; color: white; border-color: #78151c; }
+.management-panel {
+    display:grid; grid-template-columns:auto minmax(0,1fr); gap:.7rem;
+    padding:1rem; background:#fff7df; color:#562b09;
+    border:1px solid #dfa72b; border-left:5px solid #c78104; border-radius:.85rem;
+}
+.management-panel svg { color:#8a4800; }
+.management-panel strong { font-size:1rem; line-height:1.4; }
+.management-panel p { font-size:.9rem; line-height:1.45; margin-top:.15rem; }
+.management-panel { scroll-margin-top:calc(var(--nav-height, 10rem) + 5rem); }
+.management-panel .reservation-emphasis {
+    margin-top:.55rem; padding:.5rem .75rem; border-left:4px solid #96192c;
+    border-radius:.35rem; color:#78151c; background:#ffe4dc; font-weight:700;
+}
+.management-panel[data-reserved="1"] .reservation-emphasis {
+    background:#ffedb9; color:#54101a; border-color:#f4b623;
+}
+#reservation-reminder {
+    position:fixed; top:calc(var(--nav-height, 10rem) + 1.5rem); right:1.5rem; z-index:30;
+    width:clamp(14rem, calc(50vw - 27rem), 19rem); border-radius:1rem; background:#62131e; color:white;
+    max-height:calc(100dvh - var(--nav-height, 10rem) - 3rem); overflow:auto;
+    border:2px solid #efb634; box-shadow:0 6px 22px #44101c33;
+}
+#reservation-reminder > details > summary {
+    display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:.15rem .45rem;
+    padding:1rem; font-size:.95rem; line-height:1.3; cursor:pointer; list-style:none;
+}
+#reservation-reminder > details > summary::after { content:'▾'; grid-area:1/3; color:#ffda74; }
+#reservation-reminder > details[open] > summary::after { transform:rotate(180deg); }
+#reservation-reminder svg { color:#ffda74; }
+.reservation-reference { grid-column:2; color:#ffdfab; font-size:.85rem; }
+.reservation-clock {
+    grid-column:1/-1; margin-top:.55rem; padding:.5rem .65rem; border-radius:.5rem;
+    background:#450d16; font-size:.8rem; color:#ffe7c8;
+}
+.reservation-clock time {
+    display:block; color:#ffdc73; font-size:1.65rem; font-variant-numeric:tabular-nums; font-weight:700;
+}
+.reservation-controls { padding:0 1rem 1rem; font-size:.9rem; line-height:1.4; }
+.reservation-controls strong { font-size:1rem; }
+.reservation-controls p { margin-top:.35rem; }
+.reservation-controls .reservation-emphasis {
+    margin:.75rem 0; background:#ffedb9; color:#54101a; border-left:4px solid #f4b623;
+    padding:.65rem; font-weight:700; border-radius:.5rem;
+}
+.reservation-controls :is(button,select) { width:100%; min-width:0; min-height:44px; background:white; color:#72151e; }
+.reservation-controls summary { margin-top:.8rem; color:#ffdfab; cursor:pointer; }
+#reservation-reminder :focus-visible { outline:2px solid #ffda74; outline-offset:-2px; }
+@media (max-width:81rem) {
+    #reservation-reminder {
+        position:sticky; top:calc(var(--nav-height, 10rem) + .4rem); right:auto;
+        width:fit-content; max-width:min(100%,23rem); margin-left:auto; border-radius:.75rem;
+        max-height:calc(100dvh - var(--nav-height, 10rem) - 1rem);
+    }
+    #reservation-reminder > details > summary { display:flex; flex-wrap:wrap; justify-content:center; padding:.65rem .7rem; font-size:.84rem; }
+    .reservation-clock { padding:0; margin:0; background:none; }
+    .reservation-clock time { display:inline; font-size:.9rem; }
+}
+@media (max-width:30rem) {
+    .reservation-reference { display:none; }
+}
+.management-actions { grid-column:2; display:flex; flex-wrap:wrap; gap:.6rem; }
+.management-actions button { min-height:44px; font-size:.96rem; }
+.management-actions button:focus-visible { outline:3px solid #125fa0; outline-offset:3px; }
+.management-panel[data-reserved="1"] { background:#58141b; color:white; border-color:#e4aa30; }
+.management-panel[data-reserved="1"] svg { color:#ffda74; }
+.management-panel[data-reserved="1"] button.primary { background:white; color:#70131e; }
+@media (max-width:600px) {
+    .management-actions { grid-column:1/-1; }
+    .management-actions button { width:100%; }
+}
 .thread-cover {
     background:linear-gradient(115deg,#fff8e6,#fff 75%); border:1px solid #e2d2b5;
     border-left:4px solid #d69c18; border-radius:1rem; padding:1rem 1.2rem;

@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\DB;
 
 class Inquiry extends Model
 {
@@ -16,6 +17,8 @@ class Inquiry extends Model
 
     public function handOffAfterDecision(Admin $decider): void
     {
+        // A reservation ends with review, even when no Staff account exists.
+        $this->setReservation(false);
         if ($this->owner?->isStaff()) {
             return;
         }
@@ -24,17 +27,71 @@ class Inquiry extends Model
             ->orderBy(self::query()->selectRaw('count(*)')->whereColumn('owner_id', 'admins.id')
                 ->where('conversation_state', '!=', 'resolved'))
             ->orderBy('id')->first();
-        $this->assignHandler($staff?->id ?? $decider->id);
+        $this->assignHandler($staff ?? $decider, $decider, 'Decision handoff');
+    }
+
+    public function ownershipEvents()
+    {
+        return DB::table('inquiry_ownership_events')->where('inquiry_id', $this->id)->latest('id');
+    }
+
+    public function setReservation(bool $reserved): void
+    {
+        $this->admin_reserved = $reserved;
+        $this->admin_reserved_at = $reserved ? now() : null;
+    }
+
+    public function isReserved(): bool
+    {
+        return $this->admin_reserved && $this->owner?->isAdminRole();
+    }
+
+    public function takeoverHours(): int
+    {
+        return config($this->owner?->isAdminRole() ? 'inquiries.admin_takeover_hours' : 'inquiries.takeover_hours');
+    }
+
+    public function staffTakeoverAt(): ?\Illuminate\Support\Carbon
+    {
+        if ((!$this->owner?->isStaff() && !$this->owner?->isAdminRole()) || $this->isReserved() || $this->status === 'requested'
+            || !in_array($this->conversation_state, ['needs_response', 'staff_follow_up'], true)
+            || $this->latestChange?->status === 'pending') {
+            return null;
+        }
+        if (DB::table('inquiry_messages')->where('inquiry_id', $this->id)->where('delivery', 'sending')->exists()) {
+            return null;
+        }
+        // Older conversations predate the dedicated clock.
+        $since = $this->attention_since ?? $this->getRawOriginal('updated_at');
+        return \Illuminate\Support\Carbon::parse($since)->addHours($this->takeoverHours());
     }
 
     // Call with the inquiry locked. Read history stays with the previous handler.
-    public function assignHandler(int $id): void
+    public function assignHandler(Admin $next, Admin $actor, string $action): void
     {
-        if ($this->owner_id && $this->owner_id != $id) {
+        $id = $next->id;
+        if ($this->owner_id == $id) {
+            return;
+        }
+        DB::table('inquiry_ownership_events')->insert([
+            'inquiry_id' => $this->id, 'action' => $action, 'created_at' => now(),
+            'actor_id' => $actor->id, 'actor_name' => $actor->full_name,
+            'previous_id' => $this->owner_id, 'previous_name' => $this->owner?->full_name,
+            'next_id' => $id, 'next_name' => $next->full_name,
+        ]);
+        if (!$this->owner_id) {
+            // The claim ends shared triage. Keep the claimant's own read state.
+            DB::table('notifications')->where('notifiable_type', (new Admin)->getMorphClass())
+                ->where('notifiable_id', '!=', $id)->whereNull('read_at')
+                ->where('data->type_label', 'Inquirer reply')->where('data->item_type', 'inquiry')
+                ->where('data->item_id', $this->id)->update(['read_at' => now(), 'updated_at' => now()]);
+        } else {
             $this->owner?->unreadNotifications()->where('data->type_label', 'Inquirer reply')
                 ->where('data->item_id', $this->id)->update(['notifiable_id' => $id]);
         }
         $this->owner_id = $id;
+        $this->setReservation(false);
+        $this->attention_since = now();
         $this->unsetRelation('owner');
     }
 
@@ -93,6 +150,7 @@ class Inquiry extends Model
     protected function casts(): array
     {
         return [
+            'admin_reserved_at' => 'datetime',
             'preferred_date' => 'date',
             'notes_at'       => 'datetime',
             'reviewed_at'    => 'datetime',

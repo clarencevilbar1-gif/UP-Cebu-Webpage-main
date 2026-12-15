@@ -1,8 +1,9 @@
 @php
     $isAdmin = auth('admin')->user()->isAdminRole();
-    $canClaim = !$inquiry->owner_id || ($isAdmin && !$canResolve);
+    $canClaim = !$isAdmin && !$inquiry->owner_id;
     $canDecide = $isAdmin && in_array($inquiry->status, ['not_requested', 'pending', 'requested'], true);
-    $canRequest = !$isAdmin && in_array($inquiry->status, ['not_requested', 'pending'], true);
+    $canRequest = !$isAdmin && $canResolve
+        && in_array($inquiry->status, ['not_requested', 'pending'], true);
 @endphp
 @if($canClaim || ($canDecide && $inquiry->status !== 'requested') || $canRequest)
 <div class="thread-actions">
@@ -67,7 +68,7 @@
             <p role="alert">Flagged by the Director · {{ $inquiry->director_comments }}</p>
         @endif
         <p data-draft hidden role="alert">Your unsent reply will be lost. Cancel to keep editing it.</p>
-        <p class="decision-note">Staff will handle follow-up and visitor replies.</p>
+        <p class="decision-note">@if($inquiry->isReserved())This decision releases the reservation. @endif Staff will handle follow-up and visitor replies.</p>
         <footer>
             <button type="button" autofocus class="inquiry-action" onclick="this.closest('dialog').close()">Cancel</button>
             <button class="inquiry-action reject" name="status" value="declined">✕ Decline</button>

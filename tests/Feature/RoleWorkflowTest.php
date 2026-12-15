@@ -743,7 +743,7 @@ class RoleWorkflowTest extends TestCase
             $this->actingAs($this->staff, 'admin')->get($url)->assertOk()->assertSee('Request Admin decision')
                 ->assertDontSee('id="thread-decision"', false);
             $this->actingAs($this->admin, 'admin')->get($url)->assertOk()
-                ->assertSeeInOrder(['Original inquiry', 'Claim inquiry', 'Make decision', 'Decline', 'Approve', 'Conversation history'])
+                ->assertSeeInOrder(['Claim inquiry', 'Keep under my management', 'Original inquiry', 'Make decision', 'Decline', 'Approve', 'Conversation history'])
                 ->assertDontSee('Queue for Admin review')->assertDontSee('Who handles visitor replies?')
                 ->assertDontSee('name="follow_up"', false);
             $form = ['from_conversation' => 1, 'expected_status' => 'not_requested', 'expected_message' => 0,
@@ -885,9 +885,216 @@ class RoleWorkflowTest extends TestCase
         $this->assertSame($this->staff->id, $record->fresh()->owner_id);
     }
 
+    public function test_admin_coverage_waits_48_hours_and_rechecks_reservations_on_submission(): void
+    {
+        $this->freezeSecond();
+        config(['inquiries.admin_takeover_hours' => 48]);
+        $record = Inquiry::create(['full_name' => 'Visitor', 'email' => 'visitor@example.org',
+            'subject' => 'Consultation', 'message' => 'Can we visit?']);
+        $url = route('admin.conversation.show', $record);
+        $coordinate = route('admin.conversation.coordinate', $record);
+        $act = fn ($action) => $this->post($url, ['action' => $action, 'last_message' => 0,
+            'previous_owner' => 0, 'request_key' => (string) \Illuminate\Support\Str::uuid()]);
+        $this->actingAs($this->staff, 'admin');
+        $act('claim_reserved')->assertForbidden();
+        $this->actingAs($this->admin, 'admin');
+        $act('claim')->assertRedirect();
+        $this->travel(47)->hours();
+        $form = ['operation' => 'transfer', 'recipient' => $this->staff->id, 'previous_owner' => $this->admin->id];
+        $this->actingAs($this->staff, 'admin')->get($url)->assertDontSee('Take over conversation')->assertSee('You can take over from');
+        $this->post($coordinate, $form + ['reviewed_message' => 0])->assertSessionHas('error_message');
+        $this->travel(1)->hour();
+        $this->get($url)->assertSee('Take over conversation')->assertSee('48 hours');
+        $this->post($coordinate, $form)->assertSessionHas('error_message');
+        $this->actingAs($this->admin, 'admin');
+        $act('reserve')->assertRedirect();
+        $this->travel(10)->days();
+        $this->get($url)->assertSee('Reserved by you')->assertSee('data-elapsed="864000"', false);
+        $this->actingAs($this->staff, 'admin')->get($url)->assertSee('Reserved by Admin')
+            ->assertDontSee('id="reservation-reminder"', false)->assertDontSee('Keep under my management')
+            ->assertDontSee('Take over conversation')->assertDontSee('Request Admin decision');
+        $this->getJson($url)->assertJsonPath('reserved', true)->assertJsonPath('coverage', null);
+        $act('release')->assertForbidden();
+        $this->post($coordinate, $form + ['reviewed_message' => 0])->assertSessionHas('error_message');
+        $this->actingAs($this->admin, 'admin');
+        $act('release')->assertRedirect();
+        $this->assertNull($record->fresh()->admin_reserved_at);
+        $this->get($url)->assertDontSee('id="reservation-reminder"', false);
+        $this->actingAs($this->staff, 'admin')->post($coordinate, $form + ['reviewed_message' => 0])->assertSessionHas('success_message');
+        $this->assertSame($this->staff->id, $record->fresh()->owner_id);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['approved'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['declined'])]
+    public function test_decision_releases_reservation_and_routes_replies_to_least_loaded_staff(string $decision): void
+    {
+        $other = Admin::create(['role' => 'staff', 'full_name' => 'Second Staff', 'username' => 'second',
+            'email' => 'second@example.org', 'password' => 'test-password']);
+        Inquiry::create(['full_name' => 'Other', 'email' => 'other@example.org', 'subject' => 'Existing',
+            'message' => 'Another question'])->forceFill(['owner_id' => $this->staff->id])->save();
+        $record = Inquiry::create(['full_name' => 'Visitor', 'email' => 'visitor@example.org',
+            'subject' => 'Consultation', 'message' => 'Can we visit?', 'inquiry_type' => 'Meeting',
+            'preferred_date' => today()->addWeek()]);
+        $url = route('admin.conversation.show', $record);
+        $this->actingAs($this->admin, 'admin')->post($url, ['action' => 'claim_reserved',
+            'request_key' => (string) \Illuminate\Support\Str::uuid(), 'previous_owner' => 0,
+            'last_message' => 0])->assertRedirect();
+        $record->forceFill(['reply_token' => bin2hex(random_bytes(16))])->save();
+        $this->get($url)->assertSee('Under your management')->assertSee('Release reservation')
+            ->assertSeeInOrder(['id="reservation-reminder"', 'Under your management', 'Release reservation', 'Transfer conversation', '</aside>'], false)
+            ->assertDontSee('id="management-panel"', false)
+            ->assertSee('Reserved by you')->assertSee('Once you approve or decline')
+            ->assertSee('This decision releases the reservation.');
+        $this->assertTrue($record->fresh()->isReserved());
+        $this->put(route('admin.inquiries.update', $record), ['status' => $decision])->assertSessionHas('success_message');
+        $this->assertFalse((bool) $record->fresh()->admin_reserved);
+        $this->assertNull($record->fresh()->admin_reserved_at);
+        $this->assertSame($other->id, $record->fresh()->owner_id);
+        $this->assertDatabaseHas('inquiry_ownership_events', ['inquiry_id' => $record->id, 'action' => 'Decision handoff',
+            'actor_id' => $this->admin->id, 'previous_id' => $this->admin->id, 'next_id' => $other->id]);
+        $this->assertTrue($other->unreadNotifications()->where('data->type_label', 'Admin decision')->exists());
+        app(\App\Console\Commands\SyncInquiryReplies::class)->import(['sender' => $record->email,
+            'token' => $record->reply_token, 'key' => 'after-decision', 'body' => 'Can you clarify the decision?']);
+        $this->assertSame($decision, $record->fresh()->status);
+        foreach ([$other, $this->staff, $this->admin] as $user) {
+            $this->assertSame($user->is($other) ? 1 : 0, $user->unreadNotifications()->where('data->type_label', 'Inquirer reply')->count());
+        }
+    }
+
+    public function test_staff_takeover_requires_elapsed_time_and_current_review_and_records_history(): void
+    {
+        Mail::fake();
+        config(['inquiries.takeover_hours' => 24]);
+        $this->freezeSecond();
+        $other = Admin::create(['role' => 'staff', 'full_name' => 'Second Staff', 'username' => 'second',
+            'email' => 'second@example.org', 'password' => 'test-password']);
+        $record = Inquiry::create(['full_name' => 'Visitor', 'email' => 'visitor@example.org',
+            'subject' => 'Consultation', 'message' => 'Can we visit?']);
+        $record->forceFill(['reply_token' => bin2hex(random_bytes(16)), 'status' => 'approved'])->save();
+        $url = route('admin.conversation.show', $record);
+        $coordinate = route('admin.conversation.coordinate', $record);
+        $this->actingAs($this->staff, 'admin')->post($url, ['action' => 'claim',
+            'request_key' => (string) \Illuminate\Support\Str::uuid(), 'previous_owner' => 0,
+            'last_message' => 0])->assertRedirect();
+        $sync = app(\App\Console\Commands\SyncInquiryReplies::class);
+        $reply = ['sender' => $record->email, 'token' => $record->reply_token,
+            'key' => 'first', 'body' => 'Can we bring a prototype?'];
+        $sync->import($reply);
+        $form = ['operation' => 'transfer', 'recipient' => $other->id, 'previous_owner' => $this->staff->id,
+            'reviewed_message' => $this->staff->unreadNotifications()->sole()->data['message_id']];
+        $this->travel(23)->hours();
+        $this->actingAs($other, 'admin')->get($url)->assertSee('You can take over from')->assertDontSee('Take over conversation');
+        $this->post($coordinate, $form)->assertSessionHas('error_message');
+        $sync->import(array_replace($reply, ['key' => 'second']));
+        $this->travel(1)->hour();
+        $this->getJson($url)->assertJsonPath('coverage', 'ready');
+        $this->get($url)->assertSee('Take over conversation');
+        $this->post($coordinate, $form)->assertSessionHas('error_message');
+        $this->assertSame($this->staff->id, $record->fresh()->owner_id);
+        $form['reviewed_message'] = $this->staff->unreadNotifications()->get()->max('data.message_id');
+        $this->post($coordinate, $form)->assertSessionHas('success_message');
+        $this->post($coordinate, $form)->assertSessionHas('error_message');
+        $this->assertSame($other->id, $record->fresh()->owner_id);
+        $this->assertSame('approved', $record->fresh()->status);
+        $this->assertSame('Staff took over', $this->staff->unreadNotifications()->sole()->data['type_label']);
+        $this->assertSame(2, $other->unreadNotifications()->count());
+        $this->get($url)->assertSee('Ownership history (2)')->assertSee('By Second Staff');
+        $this->actingAs($this->staff, 'admin')->post($url, ['action' => 'reply', 'body' => 'Old draft',
+            'last_message' => $form['reviewed_message'], 'request_key' => (string) \Illuminate\Support\Str::uuid()])
+            ->assertSessionHasErrors('action');
+        $this->actingAs($other, 'admin')->post($coordinate, ['operation' => 'transfer',
+            'recipient' => $this->staff->id, 'previous_owner' => $other->id])->assertSessionHas('success_message');
+        $this->assertSame(['Transfer', 'Takeover', 'Claim'], $record->ownershipEvents()->pluck('action')->all());
+        $this->assertTrue($record->fresh()->staffTakeoverAt()->isFuture());
+        Mail::assertNothingSent();
+    }
+
+    public function test_reopened_conversation_gives_the_owner_a_fresh_window(): void
+    {
+        $record = Inquiry::create(['full_name' => 'Visitor', 'email' => 'visitor@example.org',
+            'subject' => 'Consultation', 'message' => 'Can we visit?']);
+        $record->forceFill(['owner_id' => $this->staff->id, 'conversation_state' => 'resolved',
+            'attention_since' => now()->subWeek(), 'reply_token' => bin2hex(random_bytes(16))])->save();
+        app(\App\Console\Commands\SyncInquiryReplies::class)->import(['sender' => $record->email,
+            'token' => $record->reply_token, 'key' => 'reopened', 'body' => 'Can we change our schedule?']);
+        $this->assertTrue($record->fresh()->staffTakeoverAt()->isFuture());
+        $other = Admin::create(['role' => 'staff', 'full_name' => 'Second Staff', 'username' => 'second',
+            'email' => 'second@example.org', 'password' => 'test-password']);
+        $this->actingAs($other, 'admin')->get(route('admin.conversation.show', $record))
+            ->assertDontSee('Request Admin decision')->assertSee('You can take over from');
+        $this->post(route('admin.conversation.coordinate', $record), ['operation' => 'request'])
+            ->assertSessionHas('error_message');
+        $this->assertSame('not_requested', $record->fresh()->status);
+    }
+
+    public function test_peer_takeover_only_applies_to_outstanding_office_work(): void
+    {
+        $record = Inquiry::create(['full_name' => 'Visitor', 'email' => 'visitor@example.org',
+            'subject' => 'Consultation', 'message' => 'Can we visit?']);
+        $record->forceFill(['owner_id' => $this->staff->id, 'conversation_state' => 'staff_follow_up'])->save();
+        $this->travel(3)->days();
+        $this->assertTrue($record->staffTakeoverAt()->isPast());
+        $record->status = 'requested';
+        $this->assertNull($record->staffTakeoverAt());
+        $record->status = 'approved';
+        foreach (['resolved', 'answered', 'waiting_for_inquirer'] as $state) {
+            $record->conversation_state = $state;
+            $this->assertNull($record->staffTakeoverAt());
+        }
+        $record->conversation_state = 'needs_response';
+        $record->setRelation('latestChange', (new \App\Models\BookingChange)->forceFill(['status' => 'pending']));
+        $this->assertNull($record->staffTakeoverAt());
+    }
+
+    public function test_unclaimed_replies_alert_staff_until_claim_then_follow_the_owner(): void
+    {
+        $other = Admin::create(['role' => 'staff', 'full_name' => 'Second Staff', 'username' => 'second',
+            'email' => 'second@example.org', 'password' => 'test-password']);
+        $record = Inquiry::create(['full_name' => 'Visitor', 'email' => 'visitor@example.org',
+            'subject' => 'Consultation', 'message' => 'Can we visit?']);
+        $record->forceFill(['reply_token' => bin2hex(random_bytes(16))])->save();
+        $sync = app(\App\Console\Commands\SyncInquiryReplies::class);
+        $reply = ['sender' => $record->email, 'token' => $record->reply_token,
+            'key' => 'before-claim', 'body' => 'Can we bring a prototype?'];
+        $sync->import($reply);
+        $sync->import($reply);
+        $this->assertNull($record->fresh()->owner_id);
+        $this->assertSame(0, $this->director->notifications()->count());
+        $this->assertSame(0, $this->admin->notifications()->count());
+        $url = route('admin.conversation.show', $record);
+        $inbox = route('admin.notifications.index', ['filter' => 'replies']);
+        foreach ([$this->staff, $other] as $user) {
+            $this->assertSame($url, url($user->unreadNotifications()->sole()->data['action_url']));
+            $this->actingAs($user, 'admin')->get($inbox)->assertSee('Unclaimed')->assertSee($reply['body']);
+            $this->getJson(route('admin.notifications.unread-count', ['decisions' => 1, 'dashboard' => 1]))
+                ->assertJsonPath('unreadReplies', 1);
+        }
+        $this->actingAs($this->staff, 'admin')->post($url, ['action' => 'claim',
+            'request_key' => (string) \Illuminate\Support\Str::uuid(), 'previous_owner' => 0,
+            'last_message' => $this->staff->unreadNotifications()->sole()->data['message_id']])->assertRedirect();
+        $this->assertSame($this->staff->id, $record->fresh()->owner_id);
+        $this->get($inbox)->assertDontSee('Unclaimed')->assertSee($reply['body']);
+        $sync->import(array_replace($reply, ['key' => 'after-claim']));
+        $this->assertSame(2, $this->staff->unreadNotifications()->count());
+        $this->assertSame(0, $other->unreadNotifications()->count());
+        $this->assertSame(1, $other->readNotifications()->count());
+    }
+
+    public function test_unclaimed_reply_falls_back_to_admin_when_no_staff_exist(): void
+    {
+        $this->staff->delete();
+        $record = Inquiry::create(['full_name' => 'Visitor', 'email' => 'visitor@example.org',
+            'subject' => 'Visit', 'message' => 'Can we visit?']);
+        $record->forceFill(['reply_token' => bin2hex(random_bytes(16))])->save();
+        app(\App\Console\Commands\SyncInquiryReplies::class)->import(['sender' => $record->email,
+            'token' => $record->reply_token, 'key' => 'unclaimed', 'body' => 'Where should we meet?']);
+        $this->assertSame($record->id, $this->admin->unreadNotifications()->sole()->data['item_id']);
+        $this->assertNull($record->fresh()->owner_id);
+        $this->assertSame(0, $this->director->notifications()->count());
+    }
+
     public function test_receipt_reply_before_claim_and_decision_use_one_address_per_inquiry(): void
     {
-        cache()->put('inquiry:plain-receipt-once', true, 3600);
         $transport = Mail::mailer('array');
         \Illuminate\Support\Facades\DB::table('mail_senders')->insert(['id' => 1, 'email' => 'office@gmail.com',
             'password' => \Illuminate\Support\Facades\Crypt::encryptString('test')]);
@@ -901,14 +1108,8 @@ class RoleWorkflowTest extends TestCase
             $record = Inquiry::findOrFail($id);
             $receipt = $transport->getSymfonyTransport()->messages()->last()->getOriginalMessage();
             $this->assertSame($transport->getSymfonyTransport()->messages()->last()->getMessageId(), $record->receipt_message_id);
-            if ($decision === 'approved') {
-                $this->assertNull($receipt->getHtmlBody());
-                $this->assertStringContainsString('Content-Type: text/plain', $receipt->toString());
-                $this->assertStringContainsString("reference number #$id", $receipt->getTextBody());
-                $this->assertFalse(cache()->has('inquiry:plain-receipt-once'));
-            } else {
-                $this->assertNotNull($receipt->getHtmlBody());
-            }
+            $this->assertStringContainsString('<h1>We received your inquiry</h1>', $receipt->getHtmlBody());
+            $this->assertStringContainsString("<strong>#$id</strong>", $receipt->getHtmlBody());
             $addresses[] = $address = $receipt->getReplyTo()[0]->getAddress();
             $this->assertMatchesRegularExpression('/^office\+ttbdo-[a-f0-9]{32}@gmail\.com$/', $address);
             $this->assertArrayNotHasKey('reply_token', $record->toArray());
@@ -929,7 +1130,7 @@ class RoleWorkflowTest extends TestCase
         $this->assertNotSame($addresses[0], $addresses[1]);
     }
 
-    public function test_plain_reply_is_scoped_to_one_inquiry_and_reverts_after_one_send(): void
+    public function test_branded_replies_keep_text_alternatives_and_thread_headers(): void
     {
         $transport = Mail::mailer('array');
         \Illuminate\Support\Facades\DB::table('mail_senders')->insert(['id' => 1, 'email' => 'office@gmail.com',
@@ -939,9 +1140,8 @@ class RoleWorkflowTest extends TestCase
             'subject' => 'Consultation', 'message' => 'Can we visit?']);
         $target = $make();
         $target->forceFill(['receipt_message_id' => 'root@example.org'])->save();
-        cache()->put("inquiry:plain-once:{$target->id}", true, 3600);
         $this->actingAs($this->admin, 'admin');
-        foreach ([$make(), $target, $target] as $index => $record) {
+        foreach ([$make(), $target, $target] as $record) {
             $this->post(route('admin.conversation.show', $record), [
                 'action' => 'reply', 'body' => 'Hello, Daniel. Can you visit on Thursday?',
                 'last_message' => \Illuminate\Support\Facades\DB::table('inquiry_messages')
@@ -949,19 +1149,20 @@ class RoleWorkflowTest extends TestCase
                 'request_key' => (string) \Illuminate\Support\Str::uuid(),
             ])->assertSessionHas('success_message');
         }
-        [$other, $plain, $normal] = $transport->getSymfonyTransport()->messages()
+        [$other, $first, $second] = $transport->getSymfonyTransport()->messages()
             ->map(fn ($sent) => $sent->getOriginalMessage())->values()->all();
-        $this->assertNotNull($other->getHtmlBody());
-        $this->assertNull($plain->getHtmlBody());
-        $this->assertStringContainsString('Content-Type: text/plain', $plain->toString());
-        $this->assertSame("Hello, Daniel. Can you visit on Thursday?\n\nKind regards,\n{$this->admin->full_name}\nUP Cebu TTBDO", $plain->getTextBody());
-        $this->assertSame('<root@example.org>', $plain->getHeaders()->get('References')->getBodyAsString());
-        $this->assertSame('<root@example.org>', $plain->getHeaders()->get('In-Reply-To')->getBodyAsString());
-        $this->assertNotNull($normal->getHtmlBody());
-        $this->assertSame($normal->getSubject(), $plain->getSubject());
-        $this->assertSame($normal->getReplyTo()[0]->getAddress(), $plain->getReplyTo()[0]->getAddress());
+        foreach ([$other, $first, $second] as $mail) {
+            $this->assertStringContainsString('Can you visit on Thursday?', $mail->getHtmlBody());
+            $this->assertStringContainsString('Can you visit on Thursday?', $mail->getTextBody());
+            $this->assertStringContainsString('multipart/alternative', $mail->toString());
+        }
+        $this->assertFalse($other->getHeaders()->has('References'));
+        $this->assertSame('<root@example.org>', $first->getHeaders()->get('References')->getBodyAsString());
+        $this->assertSame('<root@example.org>', $first->getHeaders()->get('In-Reply-To')->getBodyAsString());
+        $this->assertSame($second->getSubject(), $first->getSubject());
+        $this->assertSame($second->getReplyTo()[0]->getAddress(), $first->getReplyTo()[0]->getAddress());
         $parent = $transport->getSymfonyTransport()->messages()->values()[1]->getMessageId();
-        $this->assertSame("<$parent>", $normal->getHeaders()->get('In-Reply-To')->getBodyAsString());
+        $this->assertSame("<$parent>", $second->getHeaders()->get('In-Reply-To')->getBodyAsString());
     }
 
     public function test_thread_and_reply_address_survive_takeover(): void
@@ -988,6 +1189,7 @@ class RoleWorkflowTest extends TestCase
         $token = $record->fresh()->reply_token;
         $sync->import(['token' => $token, 'sender' => $record->email,
             'key' => '<visitor.1+q@example.org>', 'body' => 'Four visitors.']);
+        $this->travel(48)->hours();
         $this->actingAs($this->staff, 'admin')->post(route('admin.conversation.coordinate', $record), [
             'operation' => 'transfer', 'recipient' => $this->staff->id, 'previous_owner' => $this->admin->id,
             'reviewed_message' => $messages->max('id'),
@@ -1034,6 +1236,7 @@ class RoleWorkflowTest extends TestCase
         $sync->import($reply + ['key' => 'answer', 'body' => 'Four visitors.']);
         $alerts = fn ($person) => $person->unreadNotifications()->where('data->type_label', 'Inquirer reply')->count();
         $this->assertSame(1, $alerts($this->admin));
+        $this->travel(48)->hours();
         $this->actingAs($this->staff, 'admin')->get(route('admin.conversation.show', $record))
             ->assertOk()->assertSee('Take over conversation')->assertSee('Visitor replied')->assertSee('No email goes to the visitor.');
         $form = ['operation' => 'transfer', 'recipient' => $this->staff->id, 'previous_owner' => $this->admin->id];

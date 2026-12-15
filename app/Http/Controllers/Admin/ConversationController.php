@@ -55,8 +55,13 @@ class ConversationController extends Controller
             $suggestResolve = $previous?->direction === 'out' && $previous->delivery === 'sent'
                 && preg_match('/\bconfirm\b[^?]{0,160}\b(?:attend\w*|join|be there)\b/iu', $previous->body);
         }
+        $takeoverAt = $user->isStaff() && $inquiry->owner_id != $user->id ? $inquiry->staffTakeoverAt() : null;
+        $coverage = $takeoverAt?->isFuture() ? $takeoverAt->timestamp : ($takeoverAt ? 'ready' : null);
         if ($request->expectsJson()) {
             return response()->json([
+                'coverage' => $coverage,
+                'reserved' => $inquiry->isReserved(),
+                'reservedAt' => $inquiry->admin_reserved_at?->timestamp,
                 'suggestResolve' => $suggestResolve,
                 'latest' => $messages->last()?->id,
                 'html' => $messages->isEmpty() ? '' : view('partials.conversation-messages', compact('messages', 'inquiry'))->render(),
@@ -95,7 +100,8 @@ class ConversationController extends Controller
                         });
                 })->pluck('id')->all();
         }
-        return view('admin.inquiries.conversation', compact('inquiry', 'messages', 'handlers', 'change', 'byKind', 'reviewNoticeIds', 'suggestResolve'));
+        $ownership = $inquiry->ownershipEvents()->get();
+        return view('admin.inquiries.conversation', compact('inquiry', 'messages', 'handlers', 'change', 'byKind', 'reviewNoticeIds', 'suggestResolve', 'ownership', 'takeoverAt', 'coverage'));
     }
 
     public function coordinate(Request $request, Inquiry $inquiry)
@@ -123,8 +129,18 @@ class ConversationController extends Controller
                 if ((int) $record->owner_id !== (int) $data['previous_owner']) {
                     return back()->with('error_message', 'The owner changed. Refresh before transferring.');
                 }
-                $takeover = $user->isStaff() && $record->owner?->isAdminRole() && $data['recipient'] == $user->id;
+                $takingSelf = $user->isStaff() && $data['recipient'] == $user->id && $record->owner_id != $user->id;
+                $takeover = $takingSelf && ($record->owner?->isStaff() || $record->owner?->isAdminRole());
                 abort_unless($takeover || $user->isAdminRole() || $record->owner_id == $user->id, 403);
+                if ($record->isReserved() && $record->owner_id != $user->id) {
+                    return back()->with('error_message', 'Reserved by Admin. Only the owner can transfer this conversation.');
+                }
+                if ($takeover) {
+                    $available = $record->staffTakeoverAt();
+                    if (!$available || $available->isFuture() || !isset($data['reviewed_message'])) {
+                        return back()->with('error_message', 'Staff takeover is unavailable. Refresh and check the latest conversation.');
+                    }
+                }
                 if ($takeover && isset($data['reviewed_message']) &&
                     (int) DB::table('inquiry_messages')->where('inquiry_id', $record->id)->max('id') !== (int) $data['reviewed_message']) {
                     return back()->with('error_message', 'A new message arrived. Review the latest exchange before taking over.');
@@ -134,11 +150,14 @@ class ConversationController extends Controller
                     throw ValidationException::withMessages(['recipient' => 'Choose a different Staff or Admin account.']);
                 }
                 $previous = $record->owner;
-                $record->assignHandler($recipient->id);
+                $record->assignHandler($recipient, $user, $takeover ? 'Takeover' : ($previous ? 'Transfer' : 'Assignment'));
                 $recipients = collect([$takeover ? $previous : $recipient]);
                 $message = 'Conversation transferred to ' . $recipient->full_name . '.';
                 $title = $takeover ? 'Staff took over' : 'Conversation assigned';
             } else {
+                if ($user->isStaff() && $record->owner_id && $record->owner_id != $user->id) {
+                    return back()->with('error_message', 'Only the conversation owner can request a decision.');
+                }
                 if (!in_array($record->status, ['pending', 'not_requested'], true)) {
                     return back()->with('error_message', 'This inquiry already has a decision or request.');
                 }
@@ -180,14 +199,17 @@ class ConversationController extends Controller
     {
         $user = $this->handler();
         $data = $request->validate([
-            'action' => 'required|in:claim,resolve,reply,ask,reply_and_resolve',
+            'action' => 'required|in:claim,claim_reserved,reserve,release,resolve,reply,ask,reply_and_resolve',
             'body' => 'required_if:action,reply,ask,reply_and_resolve|nullable|string|max:5000',
             'request_key' => 'required|uuid',
             'last_message' => 'required|integer|min:0',
             'previous_owner' => 'nullable|integer',
         ]);
         $action = $data['action'];
-        if (in_array($action, ['resolve', 'claim'], true) && $request->filled('body')) {
+        if (in_array($action, ['claim_reserved', 'reserve', 'release'], true)) {
+            abort_unless($user->isAdminRole(), 403);
+        }
+        if (in_array($action, ['resolve', 'claim', 'claim_reserved', 'reserve', 'release'], true) && $request->filled('body')) {
             throw ValidationException::withMessages(['body' => 'There is an unsent draft. Send it or clear it before continuing.']);
         }
         $delivery = DB::transaction(function () use ($inquiry, $user, $data, $action) {
@@ -199,18 +221,30 @@ class ConversationController extends Controller
             if ((int) $history->max('id') !== (int) $data['last_message']) {
                 throw ValidationException::withMessages(['body' => 'The conversation has changed. Read the latest message before continuing.']);
             }
-            if ($record->owner_id && $record->owner_id != $user->id && (!$user->isAdminRole() || $action !== 'claim')) {
+            $claim = in_array($action, ['claim', 'claim_reserved'], true);
+            if ($record->owner_id && $record->owner_id != $user->id && (!$user->isAdminRole() || !$claim || $record->isReserved())) {
                 throw ValidationException::withMessages(['action' => 'Another person is handling this conversation. Refresh to check the owner before replying.']);
             }
-            if ($action === 'claim' && (int) ($data['previous_owner'] ?? 0) !== (int) $record->owner_id) {
+            if ($claim && (int) ($data['previous_owner'] ?? 0) !== (int) $record->owner_id) {
                 throw ValidationException::withMessages(['action' => 'The owner changed. Refresh before taking ownership.']);
             }
-            $record->assignHandler($user->id);
+            if (in_array($action, ['reserve', 'release'], true)) {
+                if ($record->owner_id != $user->id || $record->isReserved() !== ($action === 'release')) {
+                    throw ValidationException::withMessages(['action' => 'Ownership or reservation changed. Reload the conversation.']);
+                }
+                $record->setReservation($action === 'reserve');
+                $record->save();
+                return null;
+            }
+            $record->assignHandler($user, $user, $record->owner_id ? 'Takeover' : 'Claim');
+            if ($action === 'claim_reserved') {
+                $record->setReservation(true);
+            }
             if ($action === 'resolve') {
                 $record->conversation_state = 'resolved';
             }
             $record->save();
-            if (in_array($action, ['claim', 'resolve'], true)) {
+            if ($claim || $action === 'resolve') {
                 return null;
             }
             $record->conversation_state = 'needs_response';
@@ -220,10 +254,7 @@ class ConversationController extends Controller
                 'direction' => 'out', 'delivery' => 'sending',
                 'request_key' => $data['request_key'], 'created_at' => now(), 'updated_at' => now(),
             ]);
-            // Consume the local test once, under the inquiry lock, after validation.
-            $plainOnce = $action === 'reply' && app()->environment('local', 'testing')
-                && cache()->pull("inquiry:plain-once:{$record->id}", false);
-            return [$id, $plainOnce];
+            return $id;
         });
         if (!$delivery) {
             if ($action === 'resolve' && $inquiry->fresh()->conversation_state === 'resolved') {
@@ -232,7 +263,7 @@ class ConversationController extends Controller
             }
             return back();
         }
-        [$id, $plainOnce] = $delivery;
+        $id = $delivery;
         try {
             $nextState = match ($action) {
                 'reply_and_resolve' => 'resolved',
@@ -252,7 +283,7 @@ class ConversationController extends Controller
                 $replyGuide = "We’ve marked inquiry #{$inquiry->id} as resolved. If you have another question about this consultation, reply to this email and we’ll continue here. For a different matter, please submit a new inquiry through the TTBDO website.";
             }
             $author = $user->full_name;
-            $emailId = InquiryMailer::sendConversation($inquiry, $purpose, $intro, $body, $replyGuide, $author, $plainOnce);
+            $emailId = InquiryMailer::sendConversation($inquiry, $purpose, $intro, $body, $replyGuide, $author);
         } catch (\Throwable $exception) {
             report($exception);
             DB::table('inquiry_messages')->where('id', $id)->update(['delivery' => 'unconfirmed']);
@@ -264,6 +295,7 @@ class ConversationController extends Controller
             if (DB::table('inquiry_messages')->where('inquiry_id', $record->id)->max('id') == $id && $record->conversation_state !== 'resolved') {
                 $record->conversation_state = $nextState;
             }
+            $record->attention_since = now();
             $record->responded_at ??= now();
             $record->save();
         });

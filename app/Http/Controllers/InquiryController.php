@@ -8,7 +8,6 @@ use App\Mail\InquiryThread;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 
 class InquiryController extends Controller
 {
@@ -52,15 +51,7 @@ class InquiryController extends Controller
 
         if ($inquiry->wasRecentlyCreated) {
             try {
-                $content = 'emails.inquiries.received';
-                // Only a new local submission can consume the one-shot receipt test.
-                if (app()->environment('local', 'testing')
-                    && Cache::lock('inquiry:receipt-test-lock', 10)->get(fn () => Cache::pull('inquiry:plain-receipt-once', false))) {
-                    $content = ['raw' => "Good day!\n\nThank you for contacting the UP Cebu Technology Transfer and Business Development Office.\n\n"
-                        . "We received your inquiry. Please keep reference number #{$inquiry->id} for future correspondence.\n\n"
-                        . "Our team will review your inquiry and contact you at this email address.\n\nKind regards,\nUP Cebu TTBDO"];
-                }
-                $sent = InquiryMailer::current()->send($content, ['inquiry' => $inquiry], function ($message) use ($inquiry) {
+                $sent = InquiryMailer::current()->send('emails.inquiries.received', ['inquiry' => $inquiry], function ($message) use ($inquiry) {
                     if ($address = InquiryMailer::replyAddress($inquiry)) {
                         $message->replyTo($address);
                     }

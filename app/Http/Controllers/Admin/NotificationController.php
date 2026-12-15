@@ -60,16 +60,19 @@ class NotificationController extends Controller
         $replyIds = $notifications->getCollection()
             ->where('data.type_label', 'Inquirer reply')->pluck('data.message_id')->filter();
         $previews = [];
+        $unclaimed = [];
         if ($user->canEdit() && $replyIds->isNotEmpty()) {
-            $messages = DB::table('inquiry_messages')->whereIn('id', $replyIds)
-                ->where('direction', 'in')->whereIn('inquiry_id', Inquiry::select('id'))
-                ->get(['id', 'inquiry_id', 'body']);
+            $messages = DB::table('inquiry_messages as m')
+                ->join('inquiries as i', 'i.id', '=', 'm.inquiry_id')->whereNull('i.deleted_at')
+                ->whereIn('m.id', $replyIds)->where('m.direction', 'in')
+                ->get(['m.id', 'm.inquiry_id', 'm.body', 'i.owner_id']);
             foreach ($messages as $message) {
                 $previews[$message->inquiry_id][$message->id] = InquiryReplyStatus::preview($message->body);
+                $unclaimed[$message->inquiry_id] = $message->owner_id === null;
             }
         }
 
-        return view('admin.notifications.index', compact('notifications', 'filter', 'stats', 'previews'));
+        return view('admin.notifications.index', compact('notifications', 'filter', 'stats', 'previews', 'unclaimed'));
     }
 
     /**

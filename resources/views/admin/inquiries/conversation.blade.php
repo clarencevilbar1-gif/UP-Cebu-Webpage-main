@@ -9,30 +9,94 @@
         'answered' => ['Answered', 'No reply expected'],
         'resolved' => ['Resolved', 'Conversation closed'],
     ];
-    [$label, $next] = $states[$inquiry->conversation_state];
     $canResolve = !$inquiry->owner_id || $inquiry->owner_id == auth('admin')->id();
+    $reserved = $inquiry->isReserved();
+    $mine = $inquiry->owner_id == auth('admin')->id();
+    $admin = auth('admin')->user()->isAdminRole();
+    if ($reserved) {
+        $states['staff_follow_up'] = ['Admin follow-up', 'Admin owes the visitor an update'];
+        $states['needs_response'] = ['Needs response', 'Admin to respond'];
+    }
+    [$label, $next] = $states[$inquiry->conversation_state];
 @endphp
+@if($admin && $mine && $reserved)
+    <aside id="reservation-reminder" aria-label="Your reservation">
+        <details open>
+        <summary>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/>
+            </svg>
+            <strong>Reserved by you</strong>
+            <span class="reservation-reference">Inquiry #{{ $inquiry->id }}</span>
+            @if($inquiry->admin_reserved_at)
+                <span class="reservation-clock">Elapsed <time role="timer" aria-label="Reservation elapsed time" data-elapsed="{{ max(0, now()->timestamp - $inquiry->admin_reserved_at->timestamp) }}"></time></span>
+            @endif
+        </summary>
+        <div class="reservation-controls">
+            <strong>Under your management</strong>
+            <p>Staff takeover is blocked during review.</p>
+            <p class="reservation-emphasis">Once you approve or decline, the reservation ends and Staff handles follow-up.</p>
+            <button class="inquiry-action" form="conversation-form" name="action" value="release">Release reservation</button>
+            @if($handlers->isNotEmpty())
+                @include('partials.inquiry-transfer')
+            @endif
+        </div>
+        </details>
+    </aside>
+@endif
 <section class="mx-auto max-w-3xl space-y-6 py-5">
     <a href="{{ route('admin.inquiries.index') }}" class="inquiry-action text-sm"><span aria-hidden="true">←</span> Back to inquiries</a>
     <header class="rounded-xl bg-white border border-border-card p-5 space-y-3">
     <h1 class="font-serif text-2xl font-bold">Inquiry #{{ $inquiry->id }} · {{ $inquiry->subject }}</h1>
     <p class="text-sm text-ink-muted">Owner · {{ $inquiry->owner?->full_name ?? 'Unassigned' }}</p>
-    <p id="thread-changed" hidden role="alert" class="text-sm font-semibold text-maroon-base">The owner or decision changed. Copy any draft, then <a class="underline" href="{{ route('admin.conversation.show', $inquiry) }}">reload the conversation</a>.</p>
-    @if(($canResolve || auth('admin')->user()->isAdminRole()) && ($inquiry->owner_id || auth('admin')->user()->isAdminRole()) && $handlers->isNotEmpty())
+    @if($reserved ? !$mine : $admin)
+        <div id="management-panel" class="management-panel" data-reserved="{{ (int) $reserved }}" tabindex="-1">
+            <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/>
+            </svg>
+            <div>
+                @if($reserved)
+                    <strong>Reserved by Admin</strong>
+                    <p>Staff takeover is blocked during review.</p>
+                    <p class="reservation-emphasis">Once Admin approves or declines, the reservation ends and Staff handles follow-up.</p>
+                @else
+                    <strong>{{ $mine ? 'Staff coverage is enabled' : 'Choose how to claim this conversation' }}</strong>
+                    <p>Staff can step in after {{ config('inquiries.admin_takeover_hours') }} hours of waiting.</p>
+                    <p class="reservation-emphasis">Reserve to block takeover during review. Once you approve or decline, Staff handles follow-up.</p>
+                @endif
+            </div>
+            @unless($reserved)
+                <div class="management-actions">
+                    @unless($mine)
+                        <button class="inquiry-action" form="conversation-form" name="action" value="claim">{{ $inquiry->owner_id ? 'Take ownership' : 'Claim inquiry' }}</button>
+                    @endunless
+                    <button class="inquiry-action primary" form="conversation-form" name="action" value="{{ $mine ? 'reserve' : 'claim_reserved' }}">
+                        Keep under my management
+                    </button>
+                </div>
+            @endunless
+        </div>
+    @endif
     <details class="text-sm">
-        <summary class="cursor-pointer font-semibold text-maroon-base">{{ $inquiry->owner_id ? 'Transfer conversation' : 'Assign conversation' }}</summary>
-        <form method="post" action="{{ route('admin.conversation.coordinate', $inquiry) }}" class="mt-2 flex flex-wrap gap-2">
-            @csrf
-            <input type="hidden" name="previous_owner" value="{{ $inquiry->owner_id ?? 0 }}">
-            <select name="recipient" aria-label="New conversation owner" required class="rounded border p-2">
-                <option value="">Choose a new owner</option>
-                @foreach($handlers as $handler)
-                    <option value="{{ $handler->id }}">{{ $handler->full_name }} · {{ ucfirst($handler->role) }}</option>
-                @endforeach
-            </select>
-            <button name="operation" value="transfer" class="inquiry-action">Assign owner</button>
-        </form>
+        <summary class="cursor-pointer font-semibold text-maroon-base">Ownership history ({{ $ownership->count() }})</summary>
+        <ol class="mt-2 space-y-2">
+            @forelse($ownership as $entry)
+                <li class="rounded-lg border-l-4 border-amber-500 bg-stone-50 px-3 py-2">
+                    <div class="flex flex-wrap justify-between gap-1">
+                        <strong class="text-maroon-base">{{ $entry->action }}</strong>
+                        <span class="text-xs text-ink-muted">{{ \Illuminate\Support\Carbon::parse($entry->created_at)->timezone('Asia/Manila')->format('M j, Y · g:i A') }} PHT</span>
+                    </div>
+                    <p>{{ $entry->previous_name ?? 'Unassigned' }} → <strong>{{ $entry->next_name }}</strong></p>
+                    <p class="text-xs text-ink-muted">By {{ $entry->actor_name }}</p>
+                </li>
+            @empty
+                <li class="text-ink-muted">No ownership changes recorded yet.</li>
+            @endforelse
+        </ol>
     </details>
+    <p id="thread-changed" hidden role="alert" class="text-sm font-semibold text-maroon-base">The owner or decision changed. Copy any draft, then <a class="underline" href="{{ route('admin.conversation.show', $inquiry) }}">reload the conversation</a>.</p>
+    @if(!$reserved && ($canResolve || $admin) && ($inquiry->owner_id || $admin) && $handlers->isNotEmpty())
+        @include('partials.inquiry-transfer')
     @endif
     <div class="flex flex-wrap items-center gap-3 text-sm">
         <strong>Conversation</strong>
@@ -75,7 +139,12 @@
         @include('partials.schedule-change')
     @endif
     @foreach ($errors->all() as $error)<p role="alert" class="text-red-700">{{ $error }}</p>@endforeach
-    @if(auth('admin')->user()->isStaff() && $inquiry->owner?->isAdminRole())
+    @if($takeoverAt && $coverage !== 'ready')
+        <div class="thread-cover">
+            <strong class="cover-heading">{{ $inquiry->owner->full_name }} is handling this inquiry</strong>
+            <p>You can take over from {{ $takeoverAt->timezone('Asia/Manila')->format('M j, Y · g:i A') }} PHT if it still needs attention. The owner or an Admin can transfer it sooner.</p>
+        </div>
+    @elseif($coverage === 'ready')
         <form method="post" action="{{ route('admin.conversation.coordinate', $inquiry) }}" class="thread-cover">
             @csrf
             <input type="hidden" name="previous_owner" value="{{ $inquiry->owner_id }}">
@@ -88,7 +157,7 @@
                     {{ $inquiry->owner->full_name }} is handling this inquiry
                 @endif
             </strong>
-            <p>Step in if Admin asked you to help or you’re covering their inbox. If you’re unsure who’s responding, check with Admin first.</p>
+            <p>This inquiry has been waiting at least {{ $inquiry->takeoverHours() }} {{ Str::plural('hour', $inquiry->takeoverHours()) }}. If {{ $inquiry->owner->full_name }} is unavailable, you can take over without approval.</p>
             <div class="cover-actions">
                 <button class="inquiry-action primary cover-button" name="operation" value="transfer" aria-describedby="cover-effect">
                     <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -97,7 +166,7 @@
                     Take over conversation
                     <svg class="cover-arrow" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
                 </button>
-                <p id="cover-effect">You’ll handle replies. Admin gets a notice and keeps decision authority. No email goes to the visitor.</p>
+                <p id="cover-effect">The previous owner will be notified. Only Admin can approve or decline. No email goes to the visitor.</p>
             </div>
         </form>
     @endif
@@ -121,6 +190,28 @@
 @push('scripts')
 <script>
 (() => {
+    const reminder = document.getElementById('reservation-reminder');
+    if (reminder) {
+        const compact = matchMedia('(max-width:81rem)');
+        const setCardLayout = () => reminder.querySelector('details').open = !compact.matches;
+        setCardLayout();
+        compact.addEventListener('change', setCardLayout);
+        const nav = document.querySelector('body > header');
+        if (nav) {
+            new ResizeObserver(() => reminder.parentElement.style.setProperty('--nav-height', nav.offsetHeight + 'px')).observe(nav);
+        }
+        const timer = reminder.querySelector('time');
+        if (timer) {
+            const start = Date.now() - Number(timer.dataset.elapsed) * 1000;
+            const renderElapsed = () => {
+                const s = Math.max(0, Math.floor((Date.now() - start) / 1000));
+                timer.textContent = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]
+                    .map(n => String(n).padStart(2, '0')).join(':');
+            };
+            renderElapsed();
+            setInterval(renderElapsed, 1000);
+        }
+    }
     const last = document.querySelector('input[name="last_message"]');
     const decision = document.querySelector('dialog.decision-dialog');
     document.addEventListener('click', event => {
@@ -197,14 +288,17 @@
             const response = await fetch(url, {headers: {Accept: 'application/json'}});
             if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return;
             const update = await response.json();
-            if (Number(update.ownerId) !== {{ (int) $inquiry->owner_id }} || update.decision !== @json($inquiry->status)) {
+            if (Number(update.ownerId) !== {{ (int) $inquiry->owner_id }} || update.decision !== @json($inquiry->status)
+                || update.reserved !== @json($reserved) || update.reservedAt !== @json($inquiry->admin_reserved_at?->timestamp)
+                || update.coverage !== @json($coverage) || (update.latest && document.querySelector('form.thread-cover'))) {
+                if (reminder && (!update.reserved || Number(update.ownerId) !== {{ (int) $inquiry->owner_id }})) reminder.remove();
                 history.querySelector('[data-decision-suggestion]')?.remove();
                 if (!document.getElementById('conversation-body')?.value.trim()) {
                     window.location.reload();
                     return;
                 }
                 document.getElementById('thread-changed').hidden = false;
-                document.querySelectorAll('#conversation-form button, button[value="resolve"]').forEach(button => button.disabled = true);
+                document.querySelectorAll('#conversation-form button, button[form="conversation-form"]').forEach(button => button.disabled = true);
                 return;
             }
             updateReplyCount(update.unreadReplies);

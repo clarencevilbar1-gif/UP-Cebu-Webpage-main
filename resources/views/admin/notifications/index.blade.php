@@ -247,6 +247,9 @@
                         @else
                             {{ $title }}
                         @endif
+                        @if($isReply && ($unclaimed[$data['item_id'] ?? 0] ?? false))
+                            <span class="inline-block rounded-full border border-amber-400 bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-950">Unclaimed</span>
+                        @endif
                     </h2>
                     @if(!empty($data['item_title']) && !str_contains($data['title'] ?? '', $data['item_title']))
                     <p class="text-xs text-ink-muted mt-0.5">

@@ -33,7 +33,7 @@ class InquiryMailer
         return explode('+', $local, 2)[0] . '+ttbdo-' . $token . '@' . $domain;
     }
 
-    public static function sendConversation(Inquiry $inquiry, string $purpose, string $intro, string $body, string $replyGuide, string $author, bool $plainOnce = false): ?string
+    public static function sendConversation(Inquiry $inquiry, string $purpose, string $intro, string $body, string $replyGuide, string $author): ?string
     {
         $subject = InquiryThread::subject($inquiry);
         $replyTo = self::replyAddress($inquiry);
@@ -43,10 +43,7 @@ class InquiryMailer
         $hasGreeting = preg_match('/^\s*(?:dear\h+|(?:hello|hi|good\h+(?:day|morning|afternoon|evening))\b)/iu', $body) === 1;
         $opening = $hasGreeting ? '' : "Dear {$inquiry->full_name},\n\n{$intro}\n\n";
         $plain = "{$opening}{$body}\n\n{$replyGuide}\n\nKind regards,\n{$author}\nTechnology Transfer & Business Development Office\nUniversity of the Philippines Cebu";
-        $content = $plainOnce
-            ? ['raw' => "{$body}\n\nKind regards,\n{$author}\nUP Cebu TTBDO"]
-            : ['html' => 'emails.inquiries.correspondence', 'raw' => $plain];
-        $sent = InquiryMailer::current()->send($content,
+        $sent = InquiryMailer::current()->send(['html' => 'emails.inquiries.correspondence', 'raw' => $plain],
             compact('inquiry', 'purpose', 'intro', 'body', 'hasGreeting', 'replyGuide', 'author'), function ($message) use ($inquiry, $replyTo, $subject) {
             InquiryThread::link($message->getSymfonyMessage(), $inquiry);
             $message->to($inquiry->email)->replyTo($replyTo)->subject($subject);

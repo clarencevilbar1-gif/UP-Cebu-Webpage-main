@@ -79,8 +79,11 @@ class ScheduleChangeController extends Controller
                 $record->handOffAfterDecision($user);
                 $recipients = collect([$record->owner])->filter();
             }
-            $record->owner_id ??= $user->id;
+            if (!$record->owner_id) {
+                $record->assignHandler($user, $user, 'Booking assignment');
+            }
             $record->conversation_state = 'staff_follow_up';
+            $record->attention_since = now();
             $record->save();
             foreach ($recipients as $recipient) {
                 $recipient->notify(new FeedbackNotification([

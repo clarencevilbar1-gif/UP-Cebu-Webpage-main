@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Mail\InquiryThread;
+use App\Models\Admin;
 use App\Models\Inquiry;
 use App\Support\InquiryReplyStatus;
 use App\Notifications\FeedbackNotification;
@@ -10,6 +11,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Symfony\Component\Process\Process;
 
 class SyncInquiryReplies extends Command
@@ -87,11 +89,22 @@ class SyncInquiryReplies extends Command
                 || ($record->status === 'approved' && InquiryReplyStatus::confirmsAttendance($reply['body'], true)))) {
                 return;
             }
+            // A reopened thread starts a new wait. Reminders don't extend it.
+            if (!in_array($record->conversation_state, ['needs_response', 'staff_follow_up'], true)) {
+                $record->attention_since = now();
+            }
             if ($record->conversation_state !== 'staff_follow_up') {
                 $record->conversation_state = 'needs_response';
             }
             $record->save();
-            $record->owner?->notify(new FeedbackNotification([
+            $recipients = $record->owner;
+            if (!$recipients) {
+                $recipients = Admin::where('role', 'staff')->get();
+                if ($recipients->isEmpty()) {
+                    $recipients = Admin::where('role', 'admin')->get();
+                }
+            }
+            Notification::send($recipients, new FeedbackNotification([
                 'title' => "New reply to inquiry #{$record->id}", 'message' => 'The inquirer replied by email.',
                 'reviewer_name' => $record->full_name, 'reviewer_role' => 'Inquirer',
                 'item_type' => 'inquiry', 'item_id' => $record->id, 'item_title' => $record->subject, 'message_id' => $messageId,

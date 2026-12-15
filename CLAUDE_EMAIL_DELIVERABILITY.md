@@ -46,9 +46,9 @@ Local Laravel 12 app in Docker at `localhost:8080`. The Admin-configured sender 
 | `scripts/inquiry_mailbox.py` and `app/Console/Commands/SyncInquiryReplies.php` | Reads only the configured Gmail INBOX via IMAP. Matches `+ttbdo-<token>` recipients, validates the visitor address, deduplicates imports, and notifies the current owner. Mailbox cursor is keyed by sender. Receipt replies can import before claim. |
 | `routes/console.php` | Sync reduced from two minutes to 30 seconds with overlap protection. Four successive runs verified. Dashboard checks every 15 seconds. Arrival and display latency can vary. |
 
-Two local migrations were applied on December 15, `000001_add_inquiry_email_ids` and `000002_add_inquiry_reply_token`. The temporary local/test switches used cache keys `inquiry:plain-once:20` and `inquiry:plain-receipt-once`. Both experiments have run. The code paths remain dormant unless rearmed. No permanent plain-text switch was made.
+Two local migrations were applied on December 15, `000001_add_inquiry_email_ids` and `000002_add_inquiry_reply_token`. Both temporary plain-text switches have been removed. Receipts use the branded HTML template and conversation emails include HTML and a plain-text alternative.
 
-**Last recorded automated run** — 79 tests passed, 881 assertions with isolated test mail. Run `docker compose exec -T app php artisan test --compact` to repeat. These tests verify application behavior. Gmail placement requires live observation.
+**Last recorded automated run** — 79 tests passed, 885 assertions with isolated test mail. Run `docker compose exec -T app php artisan test --compact` to repeat. These tests verify application behavior. Gmail placement requires live observation.
 
 ## Preserve these verified workflows
 
